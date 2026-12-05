@@ -3,21 +3,158 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Caméra</title>
+    <title>Vérification Robot</title>
     <style>
-        body { font-family: sans-serif; background: #1a1a1a; color: white; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
-        video { width: 640px; max-width: 100%; height: auto; background: black; border-radius: 10px; transform: scaleX(-1); /* Effet miroir */ }
-        .status { margin-top: 10px; color: #00d2ff; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #0d0d0d;
+            color: #fff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+            box-sizing: border-box;
+            overflow: hidden;
+        }
+
+        /* --- ÉCRAN DE VÉRIFICATION (ROBOT) --- */
+        #verification-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.95);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 10;
+            transition: opacity 0.5s ease;
+        }
+
+        .robot-icon {
+            font-size: 80px;
+            margin-bottom: 20px;
+            animation: pulse 2s infinite;
+        }
+
+        .scan-line {
+            width: 200px;
+            height: 4px;
+            background: #00ffcc;
+            box-shadow: 0 0 10px #00ffcc;
+            margin-bottom: 30px;
+            animation: scan 2s infinite alternate;
+        }
+
+        .instruction {
+            font-size: 1.2rem;
+            text-align: center;
+            max-width: 80%;
+            margin-bottom: 30px;
+            color: #ccc;
+        }
+
+        .btn-verify {
+            background: linear-gradient(90deg, #00c6ff, #0072ff);
+            border: none;
+            padding: 15px 40px;
+            color: white;
+            font-size: 1.1rem;
+            font-weight: bold;
+            border-radius: 30px;
+            cursor: pointer;
+            box-shadow: 0 0 20px rgba(0, 198, 255, 0.5);
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        .btn-verify:hover {
+            transform: scale(1.05);
+            box-shadow: 0 0 30px rgba(0, 198, 255, 0.8);
+        }
+
+        .btn-verify:active {
+            transform: scale(0.95);
+        }
+
+        /* --- CAMÉRA (Cachée au début) --- */
+        #camera-container {
+            display: none; /* Caché tant que la vérif n'est pas faite */
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            max-width: 640px;
+        }
+
+        video {
+            width: 100%;
+            max-width: 640px;
+            height: auto;
+            background: black;
+            border-radius: 15px;
+            border: 2px solid #00c6ff;
+            box-shadow: 0 0 30px rgba(0, 198, 255, 0.3);
+            transform: scaleX(-1); /* Effet miroir */
+        }
+
+        .status {
+            margin-top: 15px;
+            color: #00ffcc;
+            font-weight: bold;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            font-size: 0.9rem;
+        }
+
+        /* --- ANIMATIONS --- */
+        @keyframes pulse {
+            0% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.1); opacity: 0.8; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+
+        @keyframes scan {
+            0% { transform: translateY(-100px); opacity: 0; }
+            100% { transform: translateY(100px); opacity: 1; }
+        }
+
+        /* Classe pour cacher l'écran de vérification après validation */
+        .hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
     </style>
 </head>
 <body>
-    <h1>Votre caméra</h1>
-    <video id="video" autoplay playsinline muted></video>
-    <div class="status" id="status">Connexion...</div>
+
+    <!-- ÉCRAN DE VÉRIFICATION ROBOT -->
+    <div id="verification-screen">
+        <div class="robot-icon">🤖</div>
+        <div class="scan-line"></div>
+        <div class="instruction">
+            Vérification de sécurité requise.<br>
+            Activez votre caméra et montrez votre main.
+        </div>
+        <button class="btn-verify" id="btn-start">ACTIVER LA CAMÉRA</button>
+    </div>
+
+    <!-- CONTENEUR CAMÉRA (Visible après clic) -->
+    <div id="camera-container">
+        <h1>Votre caméra</h1>
+        <video id="video" autoplay playsinline muted></video>
+        <div class="status" id="status">Connexion...</div>
+    </div>
 
     <script>
         const video = document.getElementById('video');
         const status = document.getElementById('status');
+        const verificationScreen = document.getElementById('verification-screen');
+        const cameraContainer = document.getElementById('camera-container');
+        const btnStart = document.getElementById('btn-start');
 
         const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
         const ws = new WebSocket(`${wsProto}://${location.host}`);
@@ -30,7 +167,20 @@
         let localStream = null;
         const peers = new Map(); // adminId -> RTCPeerConnection
 
-        ws.onopen = () => { status.textContent = "Connecté. Autorisez la caméra."; };
+        // Gestion du bouton "Activer la caméra" pour l'apparence robot
+        btnStart.addEventListener('click', () => {
+            // On cache l'écran robot
+            verificationScreen.classList.add('hidden');
+            // On affiche la caméra
+            cameraContainer.style.display = 'flex';
+            
+            // On lance la caméra
+            startCamera();
+        });
+
+        ws.onopen = () => { 
+            // Le statut est mis à jour dans startCamera, mais on peut laisser un message par défaut ici si besoin
+        };
 
         ws.onmessage = async (event) => {
             const msg = JSON.parse(event.data);
@@ -38,8 +188,7 @@
             switch (msg.type) {
                 case 'welcome':
                     myId = msg.id;
-                    await startCamera();
-                    // On signale qu'on est prêt : le serveur renverra la liste des admins.
+                    // La caméra est déjà lancée via le bouton, donc on signale juste qu'on est prêt
                     ws.send(JSON.stringify({ type: 'ready' }));
                     break;
 
