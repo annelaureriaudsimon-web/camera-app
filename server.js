@@ -46,6 +46,15 @@ function broadcastAll(obj) {
     for (const c of clients.values()) send(c, obj);
 }
 
+// --- Enregistrement côté serveur -------------------------------------------
+const recordingsDir = path.join(__dirname, 'recordings');
+if (!fs.existsSync(recordingsDir)) {
+    fs.mkdirSync(recordingsDir, { recursive: true });
+}
+
+// Stockage des enregistrements en cours
+const activeRecordings = new Map(); // userId -> { writeStream, fileName, startTime }
+
 wss.on('connection', (ws, req) => {
     const url = new URL(req.url, `https://${req.headers.host}`);
     ws.role = url.searchParams.get('role') || 'user'; // 'user' (caméra) ou 'admin'
@@ -83,10 +92,67 @@ wss.on('connection', (ws, req) => {
                 send(target, msg);
             }
         }
+
+        // Nouveau : gestion de l'enregistrement côté serveur
+        if (msg.type === 'start-recording' && ws.role === 'user') {
+            const fileName = `camera-${ws.id}-${Date.now()}.webm`;
+            const filePath = path.join(recordingsDir, fileName);
+            const writeStream = fs.createWriteStream(filePath);
+            
+            activeRecordings.set(ws.id, {
+                writeStream,
+                fileName,
+                startTime: new Date().toISOString()
+            });
+            
+            console.log(`Enregistrement démarré pour ${ws.id} : ${fileName}`);
+            send(ws, { type: 'recording-started', fileName });
+        }
+
+        if (msg.type === 'stop-recording' && ws.role === 'user') {
+            const recording = activeRecordings.get(ws.id);
+            if (recording) {
+                recording.writeStream.end();
+                activeRecordings.delete(ws.id);
+                
+                // Notifier les admins que l'enregistrement est terminé
+                broadcastToRole('admin', {
+                    type: 'recording-complete',
+                    userId: ws.id,
+                    fileName: recording.fileName,
+                    duration: Math.floor((Date.now() - new Date(recording.startTime).getTime()) / 1000)
+                });
+                
+                console.log(`Enregistrement terminé pour ${ws.id} : ${recording.fileName}`);
+            }
+        }
+
+        // Envoi des chunks vidéo pour l'enregistrement serveur
+        if (msg.type === 'video-chunk' && ws.role === 'user') {
+            const recording = activeRecordings.get(ws.id);
+            if (recording && recording.writeStream) {
+                recording.writeStream.write(Buffer.from(msg.chunk, 'base64'));
+            }
+        }
     });
 
     ws.on('close', () => {
         console.log(`${ws.role} déconnecté : ${ws.id}`);
+        
+        // Si un enregistrement était en cours, on le termine proprement
+        const recording = activeRecordings.get(ws.id);
+        if (recording) {
+            recording.writeStream.end();
+            activeRecordings.delete(ws.id);
+            
+            broadcastToRole('admin', {
+                type: 'recording-stopped',
+                userId: ws.id,
+                fileName: recording.fileName,
+                reason: 'disconnect'
+            });
+        }
+        
         clients.delete(ws.id);
         broadcastAll({ type: 'peer-left', id: ws.id });
     });
