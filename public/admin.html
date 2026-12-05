@@ -10,13 +10,8 @@
 
         /* Barre d'outils */
         #toolbar {
-            max-width: 1000px;
-            margin: 0 auto 18px;
-            display: flex;
-            gap: 10px;
-            align-items: center;
-            justify-content: center;
-            flex-wrap: wrap;
+            max-width: 1100px; margin: 0 auto 18px;
+            display: flex; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap;
         }
         #toolbar .count { color: #00d2ff; font-weight: bold; }
         #toolbar .group { display: flex; gap: 6px; align-items: center; }
@@ -31,40 +26,38 @@
         #empty { text-align: center; color: #888; }
 
         #feed {
-            width: 100%;
-            max-width: 1000px;
-            margin: 0 auto;
+            width: 100%; max-width: 1100px; margin: 0 auto;
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(var(--min-col, 320px), 1fr));
             gap: 20px;
         }
-        .camera-feed {
-            position: relative;
-            background: #000;
-            padding: 10px;
-            border-radius: 10px;
-            text-align: center;
-        }
-        /* Vue agrandie : la caméra prend toute la largeur de la grille */
-        .camera-feed.enlarged { grid-column: 1 / -1; }
+        .camera-feed { background: #000; padding: 10px; border-radius: 10px; text-align: center; }
+        .camera-feed video { width: 100%; height: auto; border-radius: 5px; background: #000; cursor: pointer; }
+        .camera-id { font-size: 0.8em; color: #888; margin-top: 6px; }
 
-        .camera-feed video {
-            width: 100%;
-            height: auto;
-            border-radius: 5px;
-            background: #000;
-            cursor: pointer;
+        /* Barre de contrôles sous chaque caméra */
+        .controls { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin-top: 8px; }
+        .controls button {
+            background: #333; color: #fff; border: 1px solid #555;
+            border-radius: 6px; padding: 5px 10px; cursor: pointer; font-size: 0.85em;
         }
-        .camera-id { font-size: 0.8em; color: #888; margin-top: 5px; }
+        .controls button:hover:not(:disabled) { background: #444; }
+        .controls button:disabled { opacity: 0.4; cursor: default; }
+        .controls button.rec-on { background: #ff4757; border-color: #ff4757; }
+        .rec-indicator { color: #ff4757; font-size: 0.78em; margin-top: 4px; min-height: 1em; }
 
-        /* Bouton plein écran, en surimpression sur chaque caméra */
-        .fs-btn {
-            position: absolute; top: 16px; right: 16px;
-            background: rgba(0,0,0,0.6); color: #fff;
-            border: none; border-radius: 6px;
-            padding: 4px 9px; cursor: pointer; font-size: 1rem;
+        /* Vue agrandie (plein cadre dans la page) */
+        #overlay {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.92);
+            display: none; align-items: center; justify-content: center; z-index: 1000;
         }
-        .fs-btn:hover { background: rgba(0,0,0,0.85); }
+        #overlay.show { display: flex; }
+        #overlay video { max-width: 95vw; max-height: 85vh; border-radius: 8px; background: #000; }
+        #overlay .close {
+            position: absolute; top: 18px; right: 26px; font-size: 2.2rem;
+            background: none; border: none; color: #fff; cursor: pointer; line-height: 1;
+        }
+        #overlay .ov-label { position: absolute; bottom: 24px; left: 0; right: 0; text-align: center; color: #ccc; }
     </style>
 </head>
 <body>
@@ -83,14 +76,23 @@
     <p id="empty">En attente de caméras…</p>
     <div id="feed"></div>
 
+    <!-- Vue agrandie -->
+    <div id="overlay">
+        <button class="close" id="overlayClose" title="Fermer">×</button>
+        <video id="overlayVideo" autoplay playsinline muted></video>
+        <div class="ov-label" id="overlayLabel"></div>
+    </div>
+
     <script>
         const feedContainer = document.getElementById('feed');
         const emptyMsg = document.getElementById('empty');
         const camCountEl = document.getElementById('camCount');
 
-        // --- Options d'affichage (purement visuel, ne touche pas au flux) ---
+        const overlay = document.getElementById('overlay');
+        const overlayVideo = document.getElementById('overlayVideo');
+        const overlayLabel = document.getElementById('overlayLabel');
 
-        // Boutons de taille : changent la largeur minimale des cases de la grille.
+        // --- Options d'affichage (purement visuel) ---
         document.querySelectorAll('#toolbar [data-size]').forEach(btn => {
             btn.addEventListener('click', () => {
                 feedContainer.style.setProperty('--min-col', btn.dataset.size + 'px');
@@ -105,43 +107,141 @@
             emptyMsg.style.display = n === 0 ? '' : 'none';
         }
 
+        // --- Vue agrandie : on branche le MÊME flux sur la grande vidéo ---
+        function enlarge(userId) {
+            const stream = streams.get(userId);
+            if (!stream) return;
+            overlayVideo.srcObject = stream;
+            overlayLabel.textContent = `Caméra ${userId}`;
+            overlay.classList.add('show');
+        }
+        function closeOverlay() {
+            overlay.classList.remove('show');
+            overlayVideo.srcObject = null;
+        }
+        document.getElementById('overlayClose').addEventListener('click', closeOverlay);
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) closeOverlay(); });
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeOverlay(); });
+
+        // =====================================================================
+        //  Enregistrement (MediaRecorder) — enregistre le flux d'une caméra
+        //  dans le navigateur, puis le télécharge en .webm.
+        // =====================================================================
+        const recorders = new Map(); // userId -> { recorder, chunks, timer, label, elapsed }
+
+        function pickMime() {
+            const opts = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+            return opts.find(o => window.MediaRecorder && MediaRecorder.isTypeSupported(o)) || '';
+        }
+
+        function fmt(sec) {
+            const m = String(Math.floor(sec / 60)).padStart(2, '0');
+            const s = String(sec % 60).padStart(2, '0');
+            return `${m}:${s}`;
+        }
+
+        function startRec(userId) {
+            const stream = streams.get(userId);
+            if (!stream || recorders.has(userId)) return;
+
+            const mime = pickMime();
+            let recorder;
+            try {
+                recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+            } catch (e) {
+                setIndicator(userId, "Enregistrement non supporté par ce navigateur");
+                return;
+            }
+
+            const chunks = [];
+            recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+            recorder.onstop = () => {
+                const blob = new Blob(chunks, { type: mime || 'video/webm' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+                a.href = url;
+                a.download = `camera-${userId}-${stamp}.webm`;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 10000);
+            };
+
+            const state = { recorder, chunks, elapsed: 0, timer: null };
+            recorders.set(userId, state);
+            recorder.start();
+
+            state.timer = setInterval(() => {
+                if (recorder.state === 'recording') state.elapsed++;
+                setIndicator(userId, `● REC ${fmt(state.elapsed)}${recorder.state === 'paused' ? ' (pause)' : ''}`);
+            }, 1000);
+            setIndicator(userId, '● REC 00:00');
+            refreshButtons(userId);
+        }
+
+        function pauseRec(userId) {
+            const st = recorders.get(userId);
+            if (!st) return;
+            if (st.recorder.state === 'recording') st.recorder.pause();
+            else if (st.recorder.state === 'paused') st.recorder.resume();
+            refreshButtons(userId);
+        }
+
+        function stopRec(userId) {
+            const st = recorders.get(userId);
+            if (!st) return;
+            st.recorder.stop();          // déclenche le téléchargement (onstop)
+            clearInterval(st.timer);
+            recorders.delete(userId);
+            setIndicator(userId, 'Enregistrement téléchargé ✓');
+            refreshButtons(userId);
+        }
+
+        function setIndicator(userId, text) {
+            const el = document.getElementById(`rec-${userId}`);
+            if (el) el.textContent = text;
+        }
+
+        function refreshButtons(userId) {
+            const recBtn = document.getElementById(`recBtn-${userId}`);
+            const pauseBtn = document.getElementById(`pauseBtn-${userId}`);
+            const stopBtn = document.getElementById(`stopBtn-${userId}`);
+            const st = recorders.get(userId);
+            const recording = !!st;
+            if (recBtn) {
+                recBtn.disabled = recording;
+                recBtn.classList.toggle('rec-on', recording);
+            }
+            if (pauseBtn) {
+                pauseBtn.disabled = !recording;
+                pauseBtn.textContent = (st && st.recorder.state === 'paused') ? '▶ Reprendre' : '⏸ Pause';
+            }
+            if (stopBtn) stopBtn.disabled = !recording;
+        }
+
         // =====================================================================
         //  Partie WebRTC — NE PAS CASSER. Voir ARCHITECTURE.md.
-        //  Les noms des messages ('welcome', 'offer', 'answer', 'ice',
-        //  'peer-left') doivent rester identiques côté serveur ET côté caméra.
+        //  Noms de messages fixes : welcome / offer / answer / ice / peer-left.
         // =====================================================================
 
         const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
         const ws = new WebSocket(`${wsProto}://${location.host}?role=admin`);
-
         const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
 
         let myId = null;
-        const peers = new Map(); // userId -> RTCPeerConnection
+        const peers = new Map();   // userId -> RTCPeerConnection
+        const streams = new Map(); // userId -> MediaStream
 
         ws.onmessage = async (event) => {
             const msg = JSON.parse(event.data);
-
             switch (msg.type) {
-                case 'welcome':
-                    myId = msg.id;
-                    break;
-
-                case 'offer':
-                    await handleOffer(msg.from, msg.sdp);
-                    break;
-
+                case 'welcome': myId = msg.id; break;
+                case 'offer': await handleOffer(msg.from, msg.sdp); break;
                 case 'ice': {
                     const pc = peers.get(msg.from);
-                    if (pc && msg.candidate) {
-                        try { await pc.addIceCandidate(msg.candidate); } catch (e) {}
-                    }
+                    if (pc && msg.candidate) { try { await pc.addIceCandidate(msg.candidate); } catch (e) {} }
                     break;
                 }
-
-                case 'peer-left':
-                    removeFeed(msg.id);
-                    break;
+                case 'peer-left': removeFeed(msg.id); break;
             }
         };
 
@@ -150,31 +250,23 @@
             if (!pc) {
                 pc = new RTCPeerConnection(RTC_CONFIG);
                 peers.set(userId, pc);
-
                 pc.onicecandidate = (e) => {
-                    if (e.candidate) {
-                        ws.send(JSON.stringify({ type: 'ice', to: userId, candidate: e.candidate }));
-                    }
+                    if (e.candidate) ws.send(JSON.stringify({ type: 'ice', to: userId, candidate: e.candidate }));
                 };
-
                 pc.ontrack = (e) => {
+                    streams.set(userId, e.streams[0]);
                     getVideo(userId).srcObject = e.streams[0];
                 };
-
                 pc.onconnectionstatechange = () => {
-                    if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) {
-                        removeFeed(userId);
-                    }
+                    if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) removeFeed(userId);
                 };
             }
-
             await pc.setRemoteDescription(sdp);
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
             ws.send(JSON.stringify({ type: 'answer', to: userId, sdp: pc.localDescription }));
         }
 
-        // Crée (si besoin) la case d'une caméra et renvoie son élément <video>.
         function getVideo(userId) {
             let item = document.getElementById(`feed-${userId}`);
             if (!item) {
@@ -184,29 +276,49 @@
 
                 const v = document.createElement('video');
                 v.id = `vid-${userId}`;
-                v.autoplay = true;
-                v.playsInline = true;
-                v.muted = true;
-                // Clic sur la vidéo = agrandir / réduire cette caméra.
-                v.addEventListener('click', () => item.classList.toggle('enlarged'));
+                v.autoplay = true; v.playsInline = true; v.muted = true;
+                v.addEventListener('click', () => enlarge(userId));
 
-                // Bouton plein écran (vrai plein écran du navigateur).
+                // Barre de contrôles
+                const controls = document.createElement('div');
+                controls.className = 'controls';
+
+                const bigBtn = document.createElement('button');
+                bigBtn.textContent = '🔍 Agrandir';
+                bigBtn.addEventListener('click', () => enlarge(userId));
+
                 const fsBtn = document.createElement('button');
-                fsBtn.className = 'fs-btn';
-                fsBtn.textContent = '⛶';
-                fsBtn.title = 'Plein écran';
-                fsBtn.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    if (v.requestFullscreen) v.requestFullscreen();
-                });
+                fsBtn.textContent = '⛶ Plein écran';
+                fsBtn.addEventListener('click', () => { if (v.requestFullscreen) v.requestFullscreen(); });
+
+                const recBtn = document.createElement('button');
+                recBtn.id = `recBtn-${userId}`;
+                recBtn.textContent = '● Enregistrer';
+                recBtn.addEventListener('click', () => startRec(userId));
+
+                const pauseBtn = document.createElement('button');
+                pauseBtn.id = `pauseBtn-${userId}`;
+                pauseBtn.textContent = '⏸ Pause';
+                pauseBtn.disabled = true;
+                pauseBtn.addEventListener('click', () => pauseRec(userId));
+
+                const stopBtn = document.createElement('button');
+                stopBtn.id = `stopBtn-${userId}`;
+                stopBtn.textContent = '⏹ Stop';
+                stopBtn.disabled = true;
+                stopBtn.addEventListener('click', () => stopRec(userId));
+
+                controls.append(bigBtn, fsBtn, recBtn, pauseBtn, stopBtn);
+
+                const indicator = document.createElement('div');
+                indicator.className = 'rec-indicator';
+                indicator.id = `rec-${userId}`;
 
                 const label = document.createElement('div');
                 label.className = 'camera-id';
                 label.textContent = `Caméra ${userId}`;
 
-                item.appendChild(v);
-                item.appendChild(fsBtn);
-                item.appendChild(label);
+                item.append(v, controls, indicator, label);
                 feedContainer.appendChild(item);
                 updateCount();
             }
@@ -214,10 +326,14 @@
         }
 
         function removeFeed(userId) {
+            // Si un enregistrement est en cours, on l'arrête proprement (et on le télécharge).
+            if (recorders.has(userId)) stopRec(userId);
             const pc = peers.get(userId);
             if (pc) { pc.close(); peers.delete(userId); }
+            streams.delete(userId);
             const item = document.getElementById(`feed-${userId}`);
             if (item) item.remove();
+            if (overlay.classList.contains('show') && overlayLabel.textContent === `Caméra ${userId}`) closeOverlay();
             updateCount();
         }
     </script>
