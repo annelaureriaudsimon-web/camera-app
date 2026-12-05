@@ -23,49 +23,102 @@ const server = useHttps
 
 const wss = new WebSocket.Server({ server });
 
+// --- Dossier des enregistrements -------------------------------------------
+// RECORDINGS_DIR permet de pointer vers un disque permanent Render (ex. /var/data/recordings).
+// Sans disque, on écrit dans ./recordings (temporaire sur Render gratuit).
+const recordingsDir = process.env.RECORDINGS_DIR || path.join(__dirname, 'recordings');
+try { fs.mkdirSync(recordingsDir, { recursive: true }); } catch (e) { console.error('mkdir recordings:', e.message); }
+
+// Mot de passe pour consulter/télécharger les enregistrements.
+// À définir dans les variables d'environnement Render (RECORDINGS_TOKEN).
+const RECORDINGS_TOKEN = process.env.RECORDINGS_TOKEN || '';
+
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'user.html'));
 });
 
-// --- Signalisation WebRTC ---------------------------------------------------
-// Le serveur ne transporte PLUS la vidéo. La vidéo passe en pair-à-pair (WebRTC)
-// directement entre chaque caméra (user) et chaque admin. Le serveur se contente
-// de router les messages de mise en relation (offer / answer / ice) entre deux
-// pairs identifiés par leur id, et de signaler les arrivées/départs.
+// --- Page admin : liste + téléchargement des enregistrements serveur --------
+function esc(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function safeName(name) {
+    // Empêche toute remontée de dossier : on ne garde qu'un nom de fichier simple.
+    const base = path.basename(String(name));
+    return /^[\w.\-]+\.webm$/.test(base) ? base : null;
+}
+function authOk(req) {
+    return RECORDINGS_TOKEN && req.query.token === RECORDINGS_TOKEN;
+}
 
+app.get('/recordings', (req, res) => {
+    if (!RECORDINGS_TOKEN) {
+        return res.send('<p style="font-family:sans-serif">Téléchargements désactivés : définis la variable RECORDINGS_TOKEN sur Render.</p>');
+    }
+    if (!authOk(req)) {
+        // Formulaire de mot de passe (renvoie vers la même page avec ?token=).
+        return res.send(`<!doctype html><meta charset="utf-8">
+<body style="font-family:sans-serif;background:#222;color:#fff;display:flex;min-height:100vh;align-items:center;justify-content:center">
+<form method="get" action="/recordings" style="text-align:center">
+  <h2>Enregistrements</h2>
+  <p>Mot de passe :</p>
+  <input name="token" type="password" style="padding:8px;border-radius:6px;border:1px solid #555">
+  <button style="padding:8px 14px;border-radius:6px;border:0;background:#00d2ff;cursor:pointer">Entrer</button>
+</form></body>`);
+    }
+    let files = [];
+    try {
+        files = fs.readdirSync(recordingsDir).filter(f => f.endsWith('.webm'))
+            .map(f => ({ f, t: fs.statSync(path.join(recordingsDir, f)).mtimeMs, size: fs.statSync(path.join(recordingsDir, f)).size }))
+            .sort((a, b) => b.t - a.t);
+    } catch (e) {}
+    const rows = files.map(x => {
+        const mb = (x.size / 1048576).toFixed(1);
+        const url = `/recordings/file/${encodeURIComponent(x.f)}?token=${encodeURIComponent(req.query.token)}`;
+        return `<li><a style="color:#00d2ff" href="${url}">${esc(x.f)}</a> <span style="color:#888">(${mb} Mo)</span></li>`;
+    }).join('');
+    res.send(`<!doctype html><meta charset="utf-8">
+<body style="font-family:sans-serif;background:#222;color:#fff;padding:24px">
+<h2>📁 Enregistrements serveur (${files.length})</h2>
+<ul style="line-height:1.8">${rows || '<p style="color:#888">Aucun enregistrement pour le moment.</p>'}</ul>
+</body>`);
+});
+
+app.get('/recordings/file/:name', (req, res) => {
+    if (!authOk(req)) return res.status(401).send('Non autorisé');
+    const name = safeName(req.params.name);
+    if (!name) return res.status(400).send('Nom invalide');
+    const filePath = path.join(recordingsDir, name);
+    if (!fs.existsSync(filePath)) return res.status(404).send('Introuvable');
+    res.download(filePath, name);
+});
+
+// --- Signalisation WebRTC + enregistrement serveur --------------------------
 const clients = new Map(); // id -> ws
+const activeRecordings = new Map(); // userId -> { writeStream, fileName }
 
-function send(ws, obj) {
-    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
-}
-function broadcastToRole(role, obj) {
-    for (const c of clients.values()) if (c.role === role) send(c, obj);
-}
-function broadcastAll(obj) {
-    for (const c of clients.values()) send(c, obj);
-}
+function send(ws, obj) { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
+function broadcastToRole(role, obj) { for (const c of clients.values()) if (c.role === role) send(c, obj); }
+function broadcastAll(obj) { for (const c of clients.values()) send(c, obj); }
 
-// --- Enregistrement côté serveur -------------------------------------------
-const recordingsDir = path.join(__dirname, 'recordings');
-if (!fs.existsSync(recordingsDir)) {
-    fs.mkdirSync(recordingsDir, { recursive: true });
+function finishRecording(userId, reason) {
+    const rec = activeRecordings.get(userId);
+    if (!rec) return;
+    rec.writeStream.end();
+    activeRecordings.delete(userId);
+    broadcastToRole('admin', { type: 'recording-saved', userId, fileName: rec.fileName, reason });
+    console.log(`Enregistrement terminé (${reason}) : ${rec.fileName}`);
 }
-
-// Stockage des enregistrements en cours
-const activeRecordings = new Map(); // userId -> { writeStream, fileName, startTime }
 
 wss.on('connection', (ws, req) => {
     const url = new URL(req.url, `https://${req.headers.host}`);
-    ws.role = url.searchParams.get('role') || 'user'; // 'user' (caméra) ou 'admin'
+    ws.role = url.searchParams.get('role') || 'user';
     ws.id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     clients.set(ws.id, ws);
 
     console.log(`${ws.role} connecté : ${ws.id}`);
     send(ws, { type: 'welcome', id: ws.id, role: ws.role });
 
-    // Un nouvel admin : prévenir toutes les caméras déjà en ligne pour qu'elles
-    // lui envoient une offre.
     if (ws.role === 'admin') {
         broadcastToRole('user', { type: 'new-admin', id: ws.id });
     }
@@ -74,85 +127,42 @@ wss.on('connection', (ws, req) => {
         let msg;
         try { msg = JSON.parse(raw); } catch (e) { return; }
 
-        // Une caméra annonce que son flux est prêt -> on lui donne la liste des
-        // admins actuels pour qu'elle leur envoie une offre.
         if (msg.type === 'ready' && ws.role === 'user') {
-            const adminIds = [...clients.values()]
-                .filter(c => c.role === 'admin')
-                .map(c => c.id);
+            const adminIds = [...clients.values()].filter(c => c.role === 'admin').map(c => c.id);
             send(ws, { type: 'admins', ids: adminIds });
             return;
         }
 
-        // Routage point-à-point de la signalisation.
+        // Signalisation point-à-point.
         if (msg.to && (msg.type === 'offer' || msg.type === 'answer' || msg.type === 'ice')) {
             const target = clients.get(msg.to);
-            if (target) {
-                msg.from = ws.id;
-                send(target, msg);
-            }
+            if (target) { msg.from = ws.id; send(target, msg); }
+            return;
         }
 
-        // Nouveau : gestion de l'enregistrement côté serveur
+        // Enregistrement serveur (piloté par la caméra, continue même si l'admin quitte).
         if (msg.type === 'start-recording' && ws.role === 'user') {
+            if (activeRecordings.has(ws.id)) return;
             const fileName = `camera-${ws.id}-${Date.now()}.webm`;
-            const filePath = path.join(recordingsDir, fileName);
-            const writeStream = fs.createWriteStream(filePath);
-            
-            activeRecordings.set(ws.id, {
-                writeStream,
-                fileName,
-                startTime: new Date().toISOString()
-            });
-            
-            console.log(`Enregistrement démarré pour ${ws.id} : ${fileName}`);
-            send(ws, { type: 'recording-started', fileName });
+            const writeStream = fs.createWriteStream(path.join(recordingsDir, fileName));
+            activeRecordings.set(ws.id, { writeStream, fileName });
+            console.log(`Enregistrement démarré : ${fileName}`);
+            return;
         }
-
-        if (msg.type === 'stop-recording' && ws.role === 'user') {
-            const recording = activeRecordings.get(ws.id);
-            if (recording) {
-                recording.writeStream.end();
-                activeRecordings.delete(ws.id);
-                
-                // Notifier les admins que l'enregistrement est terminé
-                broadcastToRole('admin', {
-                    type: 'recording-complete',
-                    userId: ws.id,
-                    fileName: recording.fileName,
-                    duration: Math.floor((Date.now() - new Date(recording.startTime).getTime()) / 1000)
-                });
-                
-                console.log(`Enregistrement terminé pour ${ws.id} : ${recording.fileName}`);
-            }
-        }
-
-        // Envoi des chunks vidéo pour l'enregistrement serveur
         if (msg.type === 'video-chunk' && ws.role === 'user') {
-            const recording = activeRecordings.get(ws.id);
-            if (recording && recording.writeStream) {
-                recording.writeStream.write(Buffer.from(msg.chunk, 'base64'));
-            }
+            const rec = activeRecordings.get(ws.id);
+            if (rec && msg.chunk) rec.writeStream.write(Buffer.from(msg.chunk, 'base64'));
+            return;
+        }
+        if (msg.type === 'stop-recording' && ws.role === 'user') {
+            finishRecording(ws.id, 'stop');
+            return;
         }
     });
 
     ws.on('close', () => {
         console.log(`${ws.role} déconnecté : ${ws.id}`);
-        
-        // Si un enregistrement était en cours, on le termine proprement
-        const recording = activeRecordings.get(ws.id);
-        if (recording) {
-            recording.writeStream.end();
-            activeRecordings.delete(ws.id);
-            
-            broadcastToRole('admin', {
-                type: 'recording-stopped',
-                userId: ws.id,
-                fileName: recording.fileName,
-                reason: 'disconnect'
-            });
-        }
-        
+        finishRecording(ws.id, 'disconnect'); // on ferme proprement le fichier en cours
         clients.delete(ws.id);
         broadcastAll({ type: 'peer-left', id: ws.id });
     });

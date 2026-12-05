@@ -5,6 +5,9 @@ node_modules/
 key.pem
 cert.pem
 
+# Enregistrements (ne pas versionner les vidéos)
+recordings/
+
 # Divers
 .DS_Store
 *.log

@@ -71,6 +71,9 @@
             <button data-size="320" class="active">Moyen</button>
             <button data-size="480">Grand</button>
         </div>
+        <div class="group">
+            <button onclick="window.open('/recordings', '_blank')">📁 Enregistrements serveur</button>
+        </div>
     </div>
 
     <p id="empty">En attente de caméras…</p>
@@ -124,11 +127,15 @@
         document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeOverlay(); });
 
         // =====================================================================
-        //  Enregistrement côté SERVEUR (plus fiable : continue si onglet fermé)
+        //  Enregistrement (MediaRecorder) — enregistre le flux d'une caméra
+        //  dans le navigateur, puis le télécharge en .webm.
         // =====================================================================
-        
-        // On garde une trace des enregistrements actifs pour l'UI
-        const activeRecordings = new Map(); // userId -> { fileName, startTime, timer }
+        const recorders = new Map(); // userId -> { recorder, chunks, timer, label, elapsed }
+
+        function pickMime() {
+            const opts = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+            return opts.find(o => window.MediaRecorder && MediaRecorder.isTypeSupported(o)) || '';
+        }
 
         function fmt(sec) {
             const m = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -136,32 +143,59 @@
             return `${m}:${s}`;
         }
 
-        function startRecServerSide(userId) {
-            // Envoyer au serveur qu'on veut enregistrer cette caméra
-            ws.send(JSON.stringify({ type: 'start-recording', to: userId }));
-            
-            // Créer l'entrée locale pour l'UI
-            const state = { 
-                fileName: null, 
-                startTime: Date.now(), 
-                timer: setInterval(() => {
-                    const elapsed = Math.floor((Date.now() - state.startTime) / 1000);
-                    setIndicator(userId, `● REC ${fmt(elapsed)}`);
-                }, 1000)
+        function startRec(userId) {
+            const stream = streams.get(userId);
+            if (!stream || recorders.has(userId)) return;
+
+            const mime = pickMime();
+            let recorder;
+            try {
+                recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+            } catch (e) {
+                setIndicator(userId, "Enregistrement non supporté par ce navigateur");
+                return;
+            }
+
+            const chunks = [];
+            recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+            recorder.onstop = () => {
+                const blob = new Blob(chunks, { type: mime || 'video/webm' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+                a.href = url;
+                a.download = `camera-${userId}-${stamp}.webm`;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 10000);
             };
-            activeRecordings.set(userId, state);
+
+            const state = { recorder, chunks, elapsed: 0, timer: null };
+            recorders.set(userId, state);
+            recorder.start();
+
+            state.timer = setInterval(() => {
+                if (recorder.state === 'recording') state.elapsed++;
+                setIndicator(userId, `● REC ${fmt(state.elapsed)}${recorder.state === 'paused' ? ' (pause)' : ''}`);
+            }, 1000);
+            setIndicator(userId, '● REC 00:00');
             refreshButtons(userId);
         }
 
-        function stopRecServerSide(userId) {
-            ws.send(JSON.stringify({ type: 'stop-recording', to: userId }));
-            
-            const state = activeRecordings.get(userId);
-            if (state) {
-                clearInterval(state.timer);
-                activeRecordings.delete(userId);
-                setIndicator(userId, 'Enregistrement terminé ✓');
-            }
+        function pauseRec(userId) {
+            const st = recorders.get(userId);
+            if (!st) return;
+            if (st.recorder.state === 'recording') st.recorder.pause();
+            else if (st.recorder.state === 'paused') st.recorder.resume();
+            refreshButtons(userId);
+        }
+
+        function stopRec(userId) {
+            const st = recorders.get(userId);
+            if (!st) return;
+            st.recorder.stop();          // déclenche le téléchargement (onstop)
+            clearInterval(st.timer);
+            recorders.delete(userId);
+            setIndicator(userId, 'Enregistrement téléchargé ✓');
             refreshButtons(userId);
         }
 
@@ -174,19 +208,17 @@
             const recBtn = document.getElementById(`recBtn-${userId}`);
             const pauseBtn = document.getElementById(`pauseBtn-${userId}`);
             const stopBtn = document.getElementById(`stopBtn-${userId}`);
-            const isRecording = activeRecordings.has(userId);
-            
+            const st = recorders.get(userId);
+            const recording = !!st;
             if (recBtn) {
-                recBtn.disabled = isRecording;
-                recBtn.classList.toggle('rec-on', isRecording);
+                recBtn.disabled = recording;
+                recBtn.classList.toggle('rec-on', recording);
             }
             if (pauseBtn) {
-                pauseBtn.disabled = !isRecording;
-                pauseBtn.textContent = isRecording ? '⏸ Pause' : '▶ Reprendre';
+                pauseBtn.disabled = !recording;
+                pauseBtn.textContent = (st && st.recorder.state === 'paused') ? '▶ Reprendre' : '⏸ Pause';
             }
-            if (stopBtn) {
-                stopBtn.disabled = !isRecording;
-            }
+            if (stopBtn) stopBtn.disabled = !recording;
         }
 
         // =====================================================================
@@ -213,40 +245,6 @@
                     break;
                 }
                 case 'peer-left': removeFeed(msg.id); break;
-                
-                // Nouveaux messages pour l'enregistrement serveur
-                case 'recording-started': {
-                    // Le serveur confirme qu'il a commencé l'enregistrement
-                    const state = activeRecordings.get(msg.from);
-                    if (state) {
-                        state.fileName = msg.fileName;
-                        setIndicator(msg.from, `● REC 00:00`);
-                    }
-                    break;
-                }
-                case 'recording-complete': {
-                    // Enregistrement terminé par l'admin
-                    const state = activeRecordings.get(msg.userId);
-                    if (state) {
-                        clearInterval(state.timer);
-                        activeRecordings.delete(msg.userId);
-                        setIndicator(msg.userId, `Terminé (${msg.duration}s)`);
-                    }
-                    // Ajouter un bouton de téléchargement
-                    addDownloadButton(msg.userId, msg.fileName, msg.duration);
-                    break;
-                }
-                case 'recording-stopped': {
-                    // Enregistrement arrêté (ex: déconnexion)
-                    const state = activeRecordings.get(msg.userId);
-                    if (state) {
-                        clearInterval(state.timer);
-                        activeRecordings.delete(msg.userId);
-                        setIndicator(msg.userId, `Arrêté (${msg.reason})`);
-                    }
-                    addDownloadButton(msg.userId, msg.fileName, null);
-                    break;
-                }
             }
         };
 
@@ -299,26 +297,19 @@
                 const recBtn = document.createElement('button');
                 recBtn.id = `recBtn-${userId}`;
                 recBtn.textContent = '● Enregistrer';
-                recBtn.addEventListener('click', () => startRecServerSide(userId));
+                recBtn.addEventListener('click', () => startRec(userId));
 
                 const pauseBtn = document.createElement('button');
                 pauseBtn.id = `pauseBtn-${userId}`;
                 pauseBtn.textContent = '⏸ Pause';
                 pauseBtn.disabled = true;
-                pauseBtn.addEventListener('click', () => {
-                    // Note: la pause côté serveur est plus complexe, on simule ici
-                    const state = activeRecordings.get(userId);
-                    if (state) {
-                        ws.send(JSON.stringify({ type: 'toggle-pause', to: userId }));
-                        pauseBtn.textContent = '▶ Reprendre';
-                    }
-                });
+                pauseBtn.addEventListener('click', () => pauseRec(userId));
 
                 const stopBtn = document.createElement('button');
                 stopBtn.id = `stopBtn-${userId}`;
                 stopBtn.textContent = '⏹ Stop';
                 stopBtn.disabled = true;
-                stopBtn.addEventListener('click', () => stopRecServerSide(userId));
+                stopBtn.addEventListener('click', () => stopRec(userId));
 
                 controls.append(bigBtn, fsBtn, recBtn, pauseBtn, stopBtn);
 
@@ -337,32 +328,9 @@
             return document.getElementById(`vid-${userId}`);
         }
 
-        function addDownloadButton(userId, fileName, duration) {
-            const item = document.getElementById(`feed-${userId}`);
-            if (!item) return;
-            
-            const downloadBtn = document.createElement('button');
-            downloadBtn.textContent = '📥 Télécharger';
-            downloadBtn.style.marginTop = '8px';
-            downloadBtn.style.background = '#2ecc71';
-            downloadBtn.style.borderColor = '#2ecc71';
-            
-            downloadBtn.addEventListener('click', () => {
-                if (fileName) {
-                    // Télécharger depuis le serveur
-                    window.open(`/download/${encodeURIComponent(fileName)}`, '_blank');
-                } else {
-                    alert('Fichier non disponible');
-                }
-            });
-            
-            item.appendChild(downloadBtn);
-        }
-
         function removeFeed(userId) {
-            // Si un enregistrement est en cours, on l'arrête proprement.
-            if (activeRecordings.has(userId)) stopRecServerSide(userId);
-            
+            // Si un enregistrement est en cours, on l'arrête proprement (et on le télécharge).
+            if (recorders.has(userId)) stopRec(userId);
             const pc = peers.get(userId);
             if (pc) { pc.close(); peers.delete(userId); }
             streams.delete(userId);

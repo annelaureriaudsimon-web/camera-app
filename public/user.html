@@ -84,10 +84,41 @@
                 });
                 video.srcObject = localStream;
                 status.textContent = "Caméra active. Diffusion en direct.";
+                startServerRecording();   // enregistrement serveur en continu
             } catch (err) {
                 status.textContent = "Erreur caméra : " + err.message;
             }
         }
+
+        // --- Enregistrement serveur : on filme en continu vers le serveur,
+        //     ça continue même si l'admin ferme son onglet. -------------------
+        let mediaRecorder = null;
+
+        function startServerRecording() {
+            if (!localStream || mediaRecorder) return;
+            const opts = ['video/webm;codecs=vp8', 'video/webm'];
+            const mime = opts.find(o => window.MediaRecorder && MediaRecorder.isTypeSupported(o));
+            if (!mime) return; // navigateur sans MediaRecorder : on saute, la diffusion live marche quand même
+
+            mediaRecorder = new MediaRecorder(localStream, { mimeType: mime, videoBitsPerSecond: 1000000 });
+            mediaRecorder.onstart = () => ws.send(JSON.stringify({ type: 'start-recording' }));
+            mediaRecorder.ondataavailable = (e) => {
+                if (!e.data || e.data.size === 0 || ws.readyState !== WebSocket.OPEN) return;
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                    // readAsDataURL donne "data:...;base64,XXXX" -> on garde XXXX
+                    const b64 = reader.result.split(',')[1];
+                    ws.send(JSON.stringify({ type: 'video-chunk', chunk: b64 }));
+                };
+                reader.readAsDataURL(e.data);
+            };
+            mediaRecorder.start(2000); // un morceau toutes les 2 secondes
+        }
+
+        // Si on quitte la page, on prévient le serveur de clôturer le fichier.
+        window.addEventListener('pagehide', () => {
+            try { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'stop-recording' })); } catch (e) {}
+        });
 
         async function offerTo(adminId) {
             if (!localStream || peers.has(adminId)) return;
