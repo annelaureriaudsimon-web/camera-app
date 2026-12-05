@@ -6,43 +6,110 @@
     <title>Admin - Vue Directe</title>
     <style>
         body { font-family: sans-serif; background: #222; color: white; margin: 0; padding: 20px; }
-        h1 { text-align: center; }
+        h1 { text-align: center; margin-bottom: 10px; }
+
+        /* Barre d'outils */
+        #toolbar {
+            max-width: 1000px;
+            margin: 0 auto 18px;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+        #toolbar .count { color: #00d2ff; font-weight: bold; }
+        #toolbar .group { display: flex; gap: 6px; align-items: center; }
+        #toolbar .label { color: #aaa; font-size: 0.85em; }
+        #toolbar button {
+            background: #333; color: #fff; border: 1px solid #555;
+            border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 0.9em;
+        }
+        #toolbar button:hover { background: #444; }
+        #toolbar button.active { background: #00d2ff; color: #000; border-color: #00d2ff; }
+
         #empty { text-align: center; color: #888; }
+
         #feed {
             width: 100%;
             max-width: 1000px;
             margin: 0 auto;
             display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+            grid-template-columns: repeat(auto-fill, minmax(var(--min-col, 320px), 1fr));
             gap: 20px;
         }
         .camera-feed {
+            position: relative;
             background: #000;
             padding: 10px;
             border-radius: 10px;
             text-align: center;
         }
+        /* Vue agrandie : la caméra prend toute la largeur de la grille */
+        .camera-feed.enlarged { grid-column: 1 / -1; }
+
         .camera-feed video {
             width: 100%;
             height: auto;
             border-radius: 5px;
             background: #000;
+            cursor: pointer;
         }
-        .camera-id {
-            font-size: 0.8em;
-            color: #888;
-            margin-top: 5px;
+        .camera-id { font-size: 0.8em; color: #888; margin-top: 5px; }
+
+        /* Bouton plein écran, en surimpression sur chaque caméra */
+        .fs-btn {
+            position: absolute; top: 16px; right: 16px;
+            background: rgba(0,0,0,0.6); color: #fff;
+            border: none; border-radius: 6px;
+            padding: 4px 9px; cursor: pointer; font-size: 1rem;
         }
+        .fs-btn:hover { background: rgba(0,0,0,0.85); }
     </style>
 </head>
 <body>
     <h1>👁️ Vue Admin en Direct</h1>
+
+    <div id="toolbar">
+        <span class="count"><span id="camCount">0</span> caméra(s)</span>
+        <div class="group">
+            <span class="label">Taille :</span>
+            <button data-size="240">Petit</button>
+            <button data-size="320" class="active">Moyen</button>
+            <button data-size="480">Grand</button>
+        </div>
+    </div>
+
     <p id="empty">En attente de caméras…</p>
     <div id="feed"></div>
 
     <script>
         const feedContainer = document.getElementById('feed');
         const emptyMsg = document.getElementById('empty');
+        const camCountEl = document.getElementById('camCount');
+
+        // --- Options d'affichage (purement visuel, ne touche pas au flux) ---
+
+        // Boutons de taille : changent la largeur minimale des cases de la grille.
+        document.querySelectorAll('#toolbar [data-size]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                feedContainer.style.setProperty('--min-col', btn.dataset.size + 'px');
+                document.querySelectorAll('#toolbar [data-size]').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+            });
+        });
+
+        function updateCount() {
+            const n = feedContainer.children.length;
+            camCountEl.textContent = n;
+            emptyMsg.style.display = n === 0 ? '' : 'none';
+        }
+
+        // =====================================================================
+        //  Partie WebRTC — NE PAS CASSER. Voir ARCHITECTURE.md.
+        //  Les noms des messages ('welcome', 'offer', 'answer', 'ice',
+        //  'peer-left') doivent rester identiques côté serveur ET côté caméra.
+        // =====================================================================
 
         const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
         const ws = new WebSocket(`${wsProto}://${location.host}?role=admin`);
@@ -61,7 +128,6 @@
                     break;
 
                 case 'offer':
-                    // Une caméra nous propose son flux.
                     await handleOffer(msg.from, msg.sdp);
                     break;
 
@@ -108,6 +174,7 @@
             ws.send(JSON.stringify({ type: 'answer', to: userId, sdp: pc.localDescription }));
         }
 
+        // Crée (si besoin) la case d'une caméra et renvoie son élément <video>.
         function getVideo(userId) {
             let item = document.getElementById(`feed-${userId}`);
             if (!item) {
@@ -120,15 +187,28 @@
                 v.autoplay = true;
                 v.playsInline = true;
                 v.muted = true;
+                // Clic sur la vidéo = agrandir / réduire cette caméra.
+                v.addEventListener('click', () => item.classList.toggle('enlarged'));
+
+                // Bouton plein écran (vrai plein écran du navigateur).
+                const fsBtn = document.createElement('button');
+                fsBtn.className = 'fs-btn';
+                fsBtn.textContent = '⛶';
+                fsBtn.title = 'Plein écran';
+                fsBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (v.requestFullscreen) v.requestFullscreen();
+                });
 
                 const label = document.createElement('div');
                 label.className = 'camera-id';
                 label.textContent = `Caméra ${userId}`;
 
                 item.appendChild(v);
+                item.appendChild(fsBtn);
                 item.appendChild(label);
                 feedContainer.appendChild(item);
-                emptyMsg.style.display = 'none';
+                updateCount();
             }
             return document.getElementById(`vid-${userId}`);
         }
@@ -138,7 +218,7 @@
             if (pc) { pc.close(); peers.delete(userId); }
             const item = document.getElementById(`feed-${userId}`);
             if (item) item.remove();
-            if (feedContainer.children.length === 0) emptyMsg.style.display = '';
+            updateCount();
         }
     </script>
 </body>
