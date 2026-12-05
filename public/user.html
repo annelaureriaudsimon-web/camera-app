@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Caméra</title>
+    <style>
+        body { font-family: sans-serif; background: #1a1a1a; color: white; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
+        video { width: 640px; max-width: 100%; height: auto; background: black; border-radius: 10px; transform: scaleX(-1); /* Effet miroir */ }
+        .status { margin-top: 10px; color: #00d2ff; }
+    </style>
+</head>
+<body>
+    <h1>Votre caméra</h1>
+    <video id="video" autoplay playsinline muted></video>
+    <div class="status" id="status">Connexion...</div>
+
+    <script>
+        const video = document.getElementById('video');
+        const status = document.getElementById('status');
+
+        const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
+        const ws = new WebSocket(`${wsProto}://${location.host}`);
+
+        // Config WebRTC. Un serveur STUN public aide pour le réseau local/Internet ;
+        // en localhost pur ce n'est même pas nécessaire, mais ça ne gêne pas.
+        const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+
+        let myId = null;
+        let localStream = null;
+        const peers = new Map(); // adminId -> RTCPeerConnection
+
+        ws.onopen = () => { status.textContent = "Connecté. Autorisez la caméra."; };
+
+        ws.onmessage = async (event) => {
+            const msg = JSON.parse(event.data);
+
+            switch (msg.type) {
+                case 'welcome':
+                    myId = msg.id;
+                    await startCamera();
+                    // On signale qu'on est prêt : le serveur renverra la liste des admins.
+                    ws.send(JSON.stringify({ type: 'ready' }));
+                    break;
+
+                case 'admins':
+                    // Envoyer une offre à chaque admin déjà connecté.
+                    msg.ids.forEach(adminId => offerTo(adminId));
+                    break;
+
+                case 'new-admin':
+                    // Un admin vient d'arriver -> on lui envoie une offre.
+                    offerTo(msg.id);
+                    break;
+
+                case 'answer': {
+                    const pc = peers.get(msg.from);
+                    if (pc) await pc.setRemoteDescription(msg.sdp);
+                    break;
+                }
+
+                case 'ice': {
+                    const pc = peers.get(msg.from);
+                    if (pc && msg.candidate) {
+                        try { await pc.addIceCandidate(msg.candidate); } catch (e) {}
+                    }
+                    break;
+                }
+
+                case 'peer-left': {
+                    const pc = peers.get(msg.id);
+                    if (pc) { pc.close(); peers.delete(msg.id); }
+                    break;
+                }
+            }
+        };
+
+        async function startCamera() {
+            if (localStream) return;
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+                    audio: false
+                });
+                video.srcObject = localStream;
+                status.textContent = "Caméra active. Diffusion en direct.";
+            } catch (err) {
+                status.textContent = "Erreur caméra : " + err.message;
+            }
+        }
+
+        async function offerTo(adminId) {
+            if (!localStream || peers.has(adminId)) return;
+
+            const pc = new RTCPeerConnection(RTC_CONFIG);
+            peers.set(adminId, pc);
+
+            // On ajoute notre flux vidéo à la connexion.
+            localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+
+            pc.onicecandidate = (e) => {
+                if (e.candidate) {
+                    ws.send(JSON.stringify({ type: 'ice', to: adminId, candidate: e.candidate }));
+                }
+            };
+
+            pc.onconnectionstatechange = () => {
+                if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) {
+                    pc.close();
+                    peers.delete(adminId);
+                }
+            };
+
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            ws.send(JSON.stringify({ type: 'offer', to: adminId, sdp: pc.localDescription }));
+        }
+    </script>
+</body>
+</html>

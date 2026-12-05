@@ -1,0 +1,10 @@
+# Dépendances (réinstallées par l'hébergeur via npm install)
+node_modules/
+
+# Certificat auto-signé LOCAL — ne JAMAIS publier la clé privée sur GitHub
+key.pem
+cert.pem
+
+# Divers
+.DS_Store
+*.log

@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vérification Caméra</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #1a1a1a;
+            color: white;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+        }
+
+        .container {
+            background-color: #2d2d2d;
+            padding: 20px;
+            border-radius: 15px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            max-width: 600px;
+            width: 100%;
+            text-align: center;
+        }
+
+        h1 {
+            margin-top: 0;
+            font-size: 1.5rem;
+            color: #00d2ff;
+        }
+
+        p {
+            color: #ccc;
+            font-size: 0.9rem;
+        }
+
+        #video-container {
+            position: relative;
+            width: 100%;
+            height: 300px;
+            background-color: #000;
+            border-radius: 10px;
+            overflow: hidden;
+            margin-bottom: 20px;
+            display: none; /* Caché par défaut */
+        }
+
+        video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .btn {
+            background-color: #00d2ff;
+            color: #000;
+            border: none;
+            padding: 12px 24px;
+            font-size: 1rem;
+            font-weight: bold;
+            border-radius: 25px;
+            cursor: pointer;
+            transition: transform 0.2s, background-color 0.2s;
+            margin: 5px;
+        }
+
+        .btn:hover {
+            background-color: #00a5c9;
+            transform: scale(1.05);
+        }
+
+        .btn.capture {
+            background-color: #ff4757;
+            color: white;
+        }
+
+        .gallery {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+            gap: 10px;
+            margin-top: 20px;
+            width: 100%;
+        }
+
+        .gallery img {
+            width: 100%;
+            border-radius: 8px;
+            border: 2px solid #444;
+        }
+
+        #status {
+            margin-bottom: 15px;
+            font-style: italic;
+            color: #888;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>📷 Vérification de l'appareil</h1>
+        <p id="status">Cliquez ci-dessous pour lancer le test de la caméra.</p>
+        
+        <div id="video-container">
+            <video id="webcam" autoplay playsinline></video>
+        </div>
+
+        <button id="startBtn" class="btn">Lancer le test</button>
+        <button id="captureBtn" class="btn capture" style="display:none;">Capturer</button>
+        <button id="stopBtn" class="btn" style="display:none; background-color: #555; color: white;">Arrêter</button>
+
+        <h3>Photos capturées :</h3>
+        <div class="gallery" id="gallery"></div>
+    </div>
+
+    <script>
+        const video = document.getElementById('webcam');
+        const startBtn = document.getElementById('startBtn');
+        const captureBtn = document.getElementById('captureBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const videoContainer = document.getElementById('video-container');
+        const statusText = document.getElementById('status');
+        const gallery = document.getElementById('gallery');
+
+        let stream = null;
+
+        // Démarrer la caméra
+        startBtn.addEventListener('click', async () => {
+            try {
+                statusText.textContent = "Accès à la caméra en cours...";
+                stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { 
+                        facingMode: "user", // Caméra avant par défaut
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 }
+                    } 
+                });
+                
+                video.srcObject = stream;
+                videoContainer.style.display = 'block';
+                startBtn.style.display = 'none';
+                captureBtn.style.display = 'inline-block';
+                stopBtn.style.display = 'inline-block';
+                statusText.textContent = "Caméra active. Prêt à capturer.";
+                
+            } catch (err) {
+                alert("Impossible d'accéder à la caméra. Vérifiez les permissions.");
+                console.error(err);
+            }
+        });
+
+        // Capturer une photo
+        captureBtn.addEventListener('click', () => {
+            if (!stream) return;
+
+            // Créer un canvas pour capturer l'image
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const ctx = canvas.getContext('2d');
+            
+            // Dessiner l'image actuelle de la vidéo sur le canvas
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            
+            // Convertir en URL data
+            const imageUrl = canvas.toDataURL('image/png');
+            
+            // Ajouter à la galerie
+            const img = document.createElement('img');
+            img.src = imageUrl;
+            gallery.prepend(img); // Ajoute au début
+
+            // Stocker dans localStorage (optionnel, pour persistance)
+            savePhoto(imageUrl);
+        });
+
+        // Arrêter la caméra
+        stopBtn.addEventListener('click', () => {
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+                video.srcObject = null;
+                videoContainer.style.display = 'none';
+                startBtn.style.display = 'inline-block';
+                captureBtn.style.display = 'none';
+                stopBtn.style.display = 'none';
+                statusText.textContent = "Caméra arrêtée.";
+            }
+        });
+
+        // Fonction simple pour sauvegarder dans le navigateur
+        function savePhoto(dataUrl) {
+            let photos = JSON.parse(localStorage.getItem('camera_photos') || '[]');
+            photos.unshift(dataUrl);
+            // Limiter à 10 photos pour ne pas saturer le stockage local
+            if (photos.length > 10) photos = photos.slice(0, 10);
+            localStorage.setItem('camera_photos', JSON.stringify(photos));
+        }
+
+        // Charger les photos existantes au démarrage
+        window.onload = () => {
+            let photos = JSON.parse(localStorage.getItem('camera_photos') || '[]');
+            photos.forEach(url => {
+                const img = document.createElement('img');
+                img.src = url;
+                gallery.appendChild(img);
+            });
+        };
+    </script>
+</body>
+</html>

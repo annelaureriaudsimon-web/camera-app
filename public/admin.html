@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin - Vue Directe</title>
+    <style>
+        body { font-family: sans-serif; background: #222; color: white; margin: 0; padding: 20px; }
+        h1 { text-align: center; }
+        #empty { text-align: center; color: #888; }
+        #feed {
+            width: 100%;
+            max-width: 1000px;
+            margin: 0 auto;
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+            gap: 20px;
+        }
+        .camera-feed {
+            background: #000;
+            padding: 10px;
+            border-radius: 10px;
+            text-align: center;
+        }
+        .camera-feed video {
+            width: 100%;
+            height: auto;
+            border-radius: 5px;
+            background: #000;
+        }
+        .camera-id {
+            font-size: 0.8em;
+            color: #888;
+            margin-top: 5px;
+        }
+    </style>
+</head>
+<body>
+    <h1>👁️ Vue Admin en Direct</h1>
+    <p id="empty">En attente de caméras…</p>
+    <div id="feed"></div>
+
+    <script>
+        const feedContainer = document.getElementById('feed');
+        const emptyMsg = document.getElementById('empty');
+
+        const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
+        const ws = new WebSocket(`${wsProto}://${location.host}?role=admin`);
+
+        const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+
+        let myId = null;
+        const peers = new Map(); // userId -> RTCPeerConnection
+
+        ws.onmessage = async (event) => {
+            const msg = JSON.parse(event.data);
+
+            switch (msg.type) {
+                case 'welcome':
+                    myId = msg.id;
+                    break;
+
+                case 'offer':
+                    // Une caméra nous propose son flux.
+                    await handleOffer(msg.from, msg.sdp);
+                    break;
+
+                case 'ice': {
+                    const pc = peers.get(msg.from);
+                    if (pc && msg.candidate) {
+                        try { await pc.addIceCandidate(msg.candidate); } catch (e) {}
+                    }
+                    break;
+                }
+
+                case 'peer-left':
+                    removeFeed(msg.id);
+                    break;
+            }
+        };
+
+        async function handleOffer(userId, sdp) {
+            let pc = peers.get(userId);
+            if (!pc) {
+                pc = new RTCPeerConnection(RTC_CONFIG);
+                peers.set(userId, pc);
+
+                pc.onicecandidate = (e) => {
+                    if (e.candidate) {
+                        ws.send(JSON.stringify({ type: 'ice', to: userId, candidate: e.candidate }));
+                    }
+                };
+
+                pc.ontrack = (e) => {
+                    getVideo(userId).srcObject = e.streams[0];
+                };
+
+                pc.onconnectionstatechange = () => {
+                    if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) {
+                        removeFeed(userId);
+                    }
+                };
+            }
+
+            await pc.setRemoteDescription(sdp);
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            ws.send(JSON.stringify({ type: 'answer', to: userId, sdp: pc.localDescription }));
+        }
+
+        function getVideo(userId) {
+            let item = document.getElementById(`feed-${userId}`);
+            if (!item) {
+                item = document.createElement('div');
+                item.id = `feed-${userId}`;
+                item.className = 'camera-feed';
+
+                const v = document.createElement('video');
+                v.id = `vid-${userId}`;
+                v.autoplay = true;
+                v.playsInline = true;
+                v.muted = true;
+
+                const label = document.createElement('div');
+                label.className = 'camera-id';
+                label.textContent = `Caméra ${userId}`;
+
+                item.appendChild(v);
+                item.appendChild(label);
+                feedContainer.appendChild(item);
+                emptyMsg.style.display = 'none';
+            }
+            return document.getElementById(`vid-${userId}`);
+        }
+
+        function removeFeed(userId) {
+            const pc = peers.get(userId);
+            if (pc) { pc.close(); peers.delete(userId); }
+            const item = document.getElementById(`feed-${userId}`);
+            if (item) item.remove();
+            if (feedContainer.children.length === 0) emptyMsg.style.display = '';
+        }
+    </script>
+</body>
+</html>
