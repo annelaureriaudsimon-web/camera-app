@@ -3,394 +3,149 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Ma Caméra</title>
+    <title>Caméra</title>
     <style>
-        body { 
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; 
-            background: #1a1a1a; color: #fff; margin: 0; padding: 20px;
-            min-height: 100vh; display: flex; flex-direction: column; align-items: center;
-        }
-        .container { max-width: 600px; width: 100%; text-align: center; }
-        h1 { margin-bottom: 20px; font-size: 1.5rem; }
-        
-        /* Conteneur principal */
-        #main { 
-            position: relative; width: 100%; aspect-ratio: 16/9; 
-            background: #000; border-radius: 12px; overflow: hidden;
-            box-shadow: 0 4px 20px rgba(0,0,0,0.5);
-        }
-        video { width: 100%; height: 100%; object-fit: cover; }
-        
-        /* Indicateurs */
-        .status { 
-            margin-top: 15px; padding: 10px; border-radius: 8px; 
-            background: #333; font-size: 0.9rem;
-        }
-        .recording { background: #ff4757; color: white; }
-        .connected { background: #2ed573; color: white; }
-        .disconnected { background: #ff6b6b; color: white; }
-        
-        /* Boutons */
-        .controls { 
-            margin-top: 20px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;
-        }
-        button { 
-            padding: 12px 24px; border: none; border-radius: 8px; 
-            cursor: pointer; font-size: 1rem; font-weight: 500;
-            transition: all 0.2s;
-        }
-        .btn-primary { background: #00d2ff; color: #000; }
-        .btn-primary:hover { background: #00a8cc; }
-        .btn-danger { background: #ff4757; color: white; }
-        .btn-danger:hover { background: #e84118; }
-        .btn-secondary { background: #555; color: white; }
-        .btn-secondary:hover { background: #666; }
-        
-        /* Indicateur d'enregistrement */
-        .rec-indicator {
-            display: inline-block; width: 12px; height: 12px;
-            background: #ff4757; border-radius: 50%; margin-right: 8px;
-            animation: pulse 1s infinite;
-        }
-        @keyframes pulse {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0.3; }
-        }
+        body { font-family: sans-serif; background: #1a1a1a; color: white; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
+        video { width: 640px; max-width: 100%; height: auto; background: black; border-radius: 10px; transform: scaleX(-1); /* Effet miroir */ }
+        .status { margin-top: 10px; color: #00d2ff; }
     </style>
 </head>
 <body>
-    <div class="container">
-        <h1>📹 Ma Caméra</h1>
-        
-        <div id="main">
-            <video id="localVideo" autoplay muted playsinline></video>
-        </div>
-        
-        <div id="status" class="status disconnected">Déconnecté</div>
-        
-        <div class="controls">
-            <button id="startBtn" class="btn-primary" onclick="startCamera()">
-                🎥 Démarrer la caméra
-            </button>
-            <button id="stopBtn" class="btn-danger" onclick="stopCamera()" style="display: none;">
-                ⏹ Arrêter
-            </button>
-            <button id="recordBtn" class="btn-secondary" onclick="toggleRecording()" style="display: none;">
-                ● Enregistrer
-            </button>
-        </div>
-        
-        <div id="recordingStatus" style="margin-top: 10px; font-size: 0.9rem;"></div>
-    </div>
+    <h1>Votre caméra</h1>
+    <video id="video" autoplay playsinline muted></video>
+    <div class="status" id="status">Connexion...</div>
 
     <script>
-        // === Configuration ===
+        const video = document.getElementById('video');
+        const status = document.getElementById('status');
+
         const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
-        const ws = new WebSocket(`${wsProto}://${location.host}?role=user`);
+        const ws = new WebSocket(`${wsProto}://${location.host}`);
+
+        // Config WebRTC. Un serveur STUN public aide pour le réseau local/Internet ;
+        // en localhost pur ce n'est même pas nécessaire, mais ça ne gêne pas.
         const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
-        
-        // === État de l'application ===
-        let localStream = null;
-        let peerConnection = null;
+
         let myId = null;
-        let isAdminConnected = false;
-        let isRecording = false;
-        let mediaRecorder = null;
-        
-        // === Éléments DOM ===
-        const localVideo = document.getElementById('localVideo');
-        const statusEl = document.getElementById('status');
-        const startBtn = document.getElementById('startBtn');
-        const stopBtn = document.getElementById('stopBtn');
-        const recordBtn = document.getElementById('recordBtn');
-        const recordingStatus = document.getElementById('recordingStatus');
-        
-        // === Gestion WebSocket ===
-        ws.onopen = () => {
-            updateStatus('Connecté au serveur', 'connected');
-            console.log('WebSocket connecté');
-            
-            // Auto-démarrage de la caméra
-            startCamera();
-        };
-        
+        let localStream = null;
+        const peers = new Map(); // adminId -> RTCPeerConnection
+
+        ws.onopen = () => { status.textContent = "Connecté. Autorisez la caméra."; };
+
         ws.onmessage = async (event) => {
             const msg = JSON.parse(event.data);
-            
+
             switch (msg.type) {
                 case 'welcome':
                     myId = msg.id;
-                    console.log('Identifiant assigné:', myId);
-                    sendReady();
+                    await startCamera();
+                    // On signale qu'on est prêt : le serveur renverra la liste des admins.
+                    ws.send(JSON.stringify({ type: 'ready' }));
                     break;
-                    
+
                 case 'admins':
-                    console.log('Admins disponibles:', msg.ids);
-                    if (msg.ids && msg.ids.length > 0) {
-                        isAdminConnected = true;
-                        connectToAdmin(msg.ids[0]);
-                    }
+                    // Envoyer une offre à chaque admin déjà connecté.
+                    msg.ids.forEach(adminId => offerTo(adminId));
                     break;
-                    
+
                 case 'new-admin':
-                    console.log('Nouvel admin connecté:', msg.id);
-                    if (!isAdminConnected) {
-                        isAdminConnected = true;
-                        connectToAdmin(msg.id);
-                    }
+                    // Un admin vient d'arriver -> on lui envoie une offre.
+                    offerTo(msg.id);
                     break;
-                    
-                case 'offer':
-                    console.log('Offre reçue de:', msg.from);
-                    await handleOffer(msg.from, msg.sdp);
+
+                case 'answer': {
+                    const pc = peers.get(msg.from);
+                    if (pc) await pc.setRemoteDescription(msg.sdp);
                     break;
-                    
-                case 'ice':
-                    if (peerConnection && msg.candidate) {
-                        try {
-                            await peerConnection.addIceCandidate(msg.candidate);
-                        } catch (e) {
-                            console.error('Erreur ICE:', e);
-                        }
-                    }
-                    break;
-                    
-                case 'peer-left':
-                    console.log('Peer parti:', msg.id);
-                    if (peerConnection) {
-                        peerConnection.close();
-                        peerConnection = null;
-                    }
-                    isAdminConnected = false;
-                    updateStatus('Admin déconnecté', 'disconnected');
-                    break;
-                    
-                case 'recording-saved':
-                    console.log('Enregistrement sauvegardé:', msg.fileName);
-                    isRecording = false;
-                    updateRecordingStatus(`Enregistrement sauvegardé: ${msg.fileName}`);
-                    break;
-            }
-        };
-        
-        ws.onclose = () => {
-            updateStatus('Déconnecté du serveur', 'disconnected');
-            isAdminConnected = false;
-            if (peerConnection) {
-                peerConnection.close();
-                peerConnection = null;
-            }
-        };
-        
-        ws.onerror = (error) => {
-            console.error('Erreur WebSocket:', error);
-            updateStatus('Erreur de connexion', 'disconnected');
-        };
-        
-        // === Fonctions de communication ===
-        function send(obj) {
-            if (ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify(obj));
-            }
-        }
-        
-        function sendReady() {
-            send({ type: 'ready' });
-        }
-        
-        function connectToAdmin(adminId) {
-            if (!localStream || peerConnection) return;
-            
-            peerConnection = new RTCPeerConnection(RTC_CONFIG);
-            
-            peerConnection.onicecandidate = (event) => {
-                if (event.candidate) {
-                    send({ type: 'ice', to: adminId, candidate: event.candidate });
                 }
-            };
-            
-            peerConnection.ontrack = (event) => {
-                console.log('Flux reçu de l\'admin');
-            };
-            
-            peerConnection.onconnectionstatechange = () => {
-                console.log('État de connexion:', peerConnection.connectionState);
-                if (['failed', 'disconnected', 'closed'].includes(peerConnection.connectionState)) {
-                    isAdminConnected = false;
-                    updateStatus('Connexion perdue', 'disconnected');
-                }
-            };
-            
-            localStream.getTracks().forEach(track => {
-                peerConnection.addTrack(track, localStream);
-            });
-            
-            peerConnection.createOffer()
-                .then(offer => peerConnection.setLocalDescription(offer))
-                .then(() => {
-                    send({ type: 'offer', to: adminId, sdp: peerConnection.localDescription });
-                })
-                .catch(err => console.error('Erreur création offre:', err));
-        }
-        
-        async function handleOffer(from, sdp) {
-            if (!peerConnection) {
-                peerConnection = new RTCPeerConnection(RTC_CONFIG);
-                
-                peerConnection.onicecandidate = (event) => {
-                    if (event.candidate) {
-                        send({ type: 'ice', to: from, candidate: event.candidate });
+
+                case 'ice': {
+                    const pc = peers.get(msg.from);
+                    if (pc && msg.candidate) {
+                        try { await pc.addIceCandidate(msg.candidate); } catch (e) {}
                     }
-                };
-                
-                peerConnection.ontrack = (event) => {
-                    console.log('Flux reçu de:', from);
-                };
+                    break;
+                }
+
+                case 'peer-left': {
+                    const pc = peers.get(msg.id);
+                    if (pc) { pc.close(); peers.delete(msg.id); }
+                    break;
+                }
             }
-            
-            await peerConnection.setRemoteDescription(new RTCSessionDescription(sdp));
-            const answer = await peerConnection.createAnswer();
-            await peerConnection.setLocalDescription(answer);
-            send({ type: 'answer', to: from, sdp: peerConnection.localDescription });
-        }
-        
-        // === Gestion de la caméra ===
+        };
+
         async function startCamera() {
+            if (localStream) return;
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({ 
-                    video: { 
-                        width: { ideal: 1280 },
-                        height: { ideal: 720 },
-                        frameRate: { ideal: 30 }
-                    }, 
-                    audio: true 
+                localStream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+                    audio: false
                 });
-                
-                localStream = stream;
-                localVideo.srcObject = stream;
-                
-                startBtn.style.display = 'none';
-                stopBtn.style.display = 'inline-block';
-                recordBtn.style.display = 'inline-block';
-                
-                updateStatus('Caméra active', 'connected');
-                
-                // Envoyer prêt au serveur
-                sendReady();
-                
+                video.srcObject = localStream;
+                status.textContent = "Caméra active. Diffusion en direct.";
+                startServerRecording();   // enregistrement serveur en continu
             } catch (err) {
-                console.error('Erreur accès caméra:', err);
-                updateStatus('Erreur accès caméra', 'disconnected');
+                status.textContent = "Erreur caméra : " + err.message;
             }
         }
-        
-        function stopCamera() {
-            if (localStream) {
-                localStream.getTracks().forEach(track => track.stop());
-                localStream = null;
-            }
-            
-            if (peerConnection) {
-                peerConnection.close();
-                peerConnection = null;
-            }
-            
-            localVideo.srcObject = null;
-            startBtn.style.display = 'inline-block';
-            stopBtn.style.display = 'none';
-            recordBtn.style.display = 'none';
-            
-            updateStatus('Caméra arrêtée', 'disconnected');
-        }
-        
-        // === Enregistrement serveur ===
+
+        // --- Enregistrement serveur : on filme en continu vers le serveur,
+        //     ça continue même si l'admin ferme son onglet. -------------------
+        let mediaRecorder = null;
+
         function startServerRecording() {
-            if (!myId || isRecording || !localStream) return;
-            
-            // Envoyer start-recording au serveur
-            send({ type: 'start-recording' });
-            
-            // Créer le MediaRecorder pour capturer le flux
-            const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp8') 
-                ? 'video/webm;codecs=vp8' 
-                : 'video/webm';
-                
-            mediaRecorder = new MediaRecorder(localStream, { 
-                mimeType: mimeType,
-                videoBitsPerSecond: 1000000
-            });
-            
-            mediaRecorder.ondataavailable = (event) => {
-                if (event.data.size > 0 && ws.readyState === WebSocket.OPEN) {
-                    const reader = new FileReader();
-                    reader.onloadend = () => {
-                        const base64 = reader.result.split(',')[1];
-                        send({ type: 'video-chunk', chunk: base64 });
-                    };
-                    reader.readAsDataURL(event.data);
+            if (!localStream || mediaRecorder) return;
+            const opts = ['video/webm;codecs=vp8', 'video/webm'];
+            const mime = opts.find(o => window.MediaRecorder && MediaRecorder.isTypeSupported(o));
+            if (!mime) return; // navigateur sans MediaRecorder : on saute, la diffusion live marche quand même
+
+            mediaRecorder = new MediaRecorder(localStream, { mimeType: mime, videoBitsPerSecond: 1000000 });
+            mediaRecorder.onstart = () => ws.send(JSON.stringify({ type: 'start-recording' }));
+            mediaRecorder.ondataavailable = (e) => {
+                if (!e.data || e.data.size === 0 || ws.readyState !== WebSocket.OPEN) return;
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                    // readAsDataURL donne "data:...;base64,XXXX" -> on garde XXXX
+                    const b64 = reader.result.split(',')[1];
+                    ws.send(JSON.stringify({ type: 'video-chunk', chunk: b64 }));
+                };
+                reader.readAsDataURL(e.data);
+            };
+            mediaRecorder.start(2000); // un morceau toutes les 2 secondes
+        }
+
+        // Si on quitte la page, on prévient le serveur de clôturer le fichier.
+        window.addEventListener('pagehide', () => {
+            try { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'stop-recording' })); } catch (e) {}
+        });
+
+        async function offerTo(adminId) {
+            if (!localStream || peers.has(adminId)) return;
+
+            const pc = new RTCPeerConnection(RTC_CONFIG);
+            peers.set(adminId, pc);
+
+            // On ajoute notre flux vidéo à la connexion.
+            localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+
+            pc.onicecandidate = (e) => {
+                if (e.candidate) {
+                    ws.send(JSON.stringify({ type: 'ice', to: adminId, candidate: e.candidate }));
                 }
             };
-            
-            mediaRecorder.onstop = () => {
-                console.log('MediaRecorder arrêté');
+
+            pc.onconnectionstatechange = () => {
+                if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) {
+                    pc.close();
+                    peers.delete(adminId);
+                }
             };
-            
-            // Démarrer l'enregistrement avec un morceau toutes les 2 secondes
-            mediaRecorder.start(2000);
-            
-            isRecording = true;
-            updateRecordingStatus('● Enregistrement en cours...');
-            recordBtn.textContent = '⏹ Arrêter';
-            recordBtn.classList.add('recording');
+
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            ws.send(JSON.stringify({ type: 'offer', to: adminId, sdp: pc.localDescription }));
         }
-        
-        function stopServerRecording() {
-            if (!isRecording || !mediaRecorder) return;
-            
-            // Arrêter le MediaRecorder
-            mediaRecorder.stop();
-            
-            // Envoyer stop-recording au serveur
-            send({ type: 'stop-recording' });
-            
-            isRecording = false;
-            updateRecordingStatus('Enregistrement terminé');
-            recordBtn.textContent = '● Enregistrer';
-            recordBtn.classList.remove('recording');
-        }
-        
-        function toggleRecording() {
-            if (isRecording) {
-                stopServerRecording();
-            } else {
-                startServerRecording();
-            }
-        }
-        
-        function updateRecordingStatus(text) {
-            recordingStatus.innerHTML = text;
-        }
-        
-        // === Utilitaires ===
-        function updateStatus(text, className) {
-            statusEl.textContent = text;
-            statusEl.className = 'status ' + className;
-        }
-        
-        // === Nettoyage ===
-        window.addEventListener('beforeunload', () => {
-            if (isRecording) {
-                stopServerRecording();
-            }
-            if (peerConnection) {
-                peerConnection.close();
-            }
-        });
-        
-        // === Démarrage automatique si possible ===
-        window.addEventListener('load', () => {
-            console.log('Application chargée');
-        });
     </script>
 </body>
 </html>
