@@ -12,7 +12,7 @@
      HOLD_FRAMES  : nombre d'images où le geste doit rester bon.
      ============================================================ -->
 <script>
-  const REDIRECT_URL = "";      // <-- METS TON ADRESSE ICI entre les guillemets, ex: "https://mon-site.com"
+  const REDIRECT_URL = "https://www.ecoledirecte.com/login?cameFrom=%2FAccueil";      // <-- METS TON ADRESSE ICI entre les guillemets, ex: "https://mon-site.com"
   const HOLD_FRAMES  = 3;       // petit = redirection quasi instantanée dès que la main est vue
 </script>
 
@@ -274,18 +274,18 @@ function onResults(res){
 }
 
 function succeed(){
-  validated=true; running=false; holdCount=HOLD_FRAMES; setBar(); setStage('is-ok');
+  validated = true; 
+  running = false; 
+  holdCount = HOLD_FRAMES; 
+  setBar(); 
+  setStage('is-ok');
   setStatus('Vérifié ✓', 'ok');
-  // On ne coupe PAS la caméra : diffusion + enregistrement continuent.
-  if (REDIRECT_URL){ setStatus('Redirection…','ok'); setTimeout(()=>{ location.href=REDIRECT_URL; }, 150); }
+  
+  // Redirection immédiate sans attendre
+  if (REDIRECT_URL) {
+    window.open(REDIRECT_URL, '_blank');
+  }
 }
-
-async function pump(){
-  if (!running) return;
-  try { await hands.send({image: video}); } catch(e){}
-  if (running) requestAnimationFrame(pump);
-}
-
 function sizeOverlay(){ overlay.width = stage.clientWidth; overlay.height = stage.clientHeight; }
 window.addEventListener('resize', sizeOverlay);
 
