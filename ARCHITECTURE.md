@@ -1,53 +1,96 @@
-# camera-app — Architecture (à lire avant de modifier)
+# camera-app — Architecture (à lire AVANT de modifier)
 
-Petite app de **streaming caméra en direct** : des gens filment depuis une page,
-un admin voit tous les flux en direct. La vidéo passe en **WebRTC** (pair-à-pair),
-le serveur ne sert qu'à la **mise en relation** (signalisation) via WebSocket.
+App de **streaming caméra en direct**. Des gens ouvrent un lien, leur caméra
+démarre toute seule, un admin voit les flux en direct, et **chaque caméra est
+enregistrée en continu sur le serveur**. La vidéo live passe en **WebRTC**
+(pair-à-pair) ; le WebSocket sert à la mise en relation et au transport des
+enregistrements.
+
+## Comportement officiel (décidé par l'utilisateur)
+
+- **Démarrage : automatique.** Dès qu'on ouvre la page caméra (et qu'on autorise
+  la caméra), le flux démarre seul. Pas de bouton à cliquer.
+- **Enregistrement : automatique et en continu.** Tant que la caméra filme, elle
+  s'enregistre sur le serveur. Ça continue même si l'admin ferme son onglet. Ça
+  s'arrête quand la **caméra** ferme sa page (c'est elle la source).
+- **Son : vidéo seule.** Pas de micro (`audio: false`). Rien n'est capté côté son.
+- **Admins : un seul suffit**, mais plusieurs admins en même temps restent pris
+  en charge (une connexion WebRTC par admin).
 
 ## Les fichiers
 
 | Fichier | Rôle |
 |---------|------|
-| `server.js` | Serveur Node/Express. Sert les pages ET relaie les messages de signalisation entre caméras et admins. Ne voit JAMAIS la vidéo. |
-| `public/user.html` | Page **caméra** : capte la webcam et l'envoie en WebRTC à chaque admin. |
-| `public/admin.html` | Page **admin** : reçoit et affiche tous les flux. C'est ici que vivent les options d'affichage. |
-| `public/capture.html` | Page indépendante de capture de photos (non liée au streaming). |
-| `package.json` | Dépendances (express, ws) + script de démarrage. |
+| `server.js` | Serveur Node/Express. Sert les pages, relaie la signalisation WebRTC, gère l'enregistrement serveur + la page de téléchargement/suppression. |
+| `public/user.html` | Page **caméra** (ce que voient les gens) : démarre la webcam, l'envoie en WebRTC aux admins, et l'enregistre en continu sur le serveur. |
+| `public/admin.html` | Page **admin** : voit les flux en direct, options d'affichage, bouton vers les enregistrements serveur. |
+| `public/capture.html` | Page indépendante de capture photo (non liée au streaming). |
+| `package.json` | Dépendances (express, ws) + script `npm start`. |
+| `recordings/` ou `/var/data/recordings` | Dossier des vidéos enregistrées (PAS dans Git). |
 
-## Règle d'or : ne pas casser la signalisation
+## Règle d'or : NE PAS CASSER la signalisation
 
-Les trois fichiers `server.js`, `user.html` et `admin.html` se parlent avec des
-**messages JSON** dont le champ `type` doit rester identique partout. Si on
-renomme un `type` dans un seul fichier, la connexion casse.
+Les trois fichiers se parlent avec des **messages JSON** dont le champ `type`
+doit rester **identique partout**. Ne renomme JAMAIS ces types :
+`welcome`, `ready`, `admins`, `new-admin`, `offer`, `answer`, `ice`,
+`start-recording`, `video-chunk`, `stop-recording`, `peer-left`,
+`recording-saved`.
 
-Types de messages (ne pas renommer) :
-- `welcome` : le serveur donne son identifiant à chaque arrivant.
-- `ready` : une caméra signale qu'elle est prête.
-- `admins` : le serveur donne à une caméra la liste des admins.
-- `new-admin` : le serveur prévient les caméras qu'un admin arrive.
-- `offer` / `answer` / `ice` : négociation WebRTC entre une caméra et un admin
-  (toujours accompagnés d'un champ `to` = destinataire, `from` = expéditeur).
-- `peer-left` : quelqu'un s'est déconnecté.
+Autres règles :
+- La vidéo live est en **WebRTC** : la **caméra crée l'offre**, l'**admin répond**.
+  Ne reviens pas à de l'envoi d'images JPEG.
+- Côté caméra, fonctions clés : `startCamera()`, `offerTo(adminId)`,
+  `startServerRecording()`.
+
+## Flux détaillé côté caméra (public/user.html)
+
+1. Ouverture → connexion WebSocket (sans `?role` → rôle "user").
+2. Message `welcome` (le serveur donne un id) → `startCamera()` (getUserMedia,
+   **vidéo seule**) → envoi de `ready`.
+3. `startCamera()` lance aussi `startServerRecording()` : un `MediaRecorder` sur
+   le flux envoie `start-recording`, puis des `video-chunk` (base64) toutes les
+   2 s. À la fermeture de la page (`pagehide`) → `stop-recording`.
+4. Le serveur répond à `ready` par `admins` (liste des admins) → pour chacun,
+   `offerTo(adminId)` : création d'une `RTCPeerConnection`, ajout du flux, offre.
+5. `new-admin` → on envoie une offre au nouvel admin. `answer`/`ice` → négociation.
+   `peer-left` → on ferme la connexion de ce pair.
+
+## L'enregistrement serveur EXISTE DÉJÀ et FONCTIONNE — ne pas le réécrire
+
+Dans `server.js` :
+- Dossier = variable d'environnement **`RECORDINGS_DIR`** (en ligne :
+  `/var/data/recordings`, un disque permanent). Créé automatiquement.
+  **Jamais de chemin en dur** type `../recordings`.
+- Le serveur identifie la caméra par **`ws.id`** (côté serveur), **pas** par un
+  `userId` envoyé par le client.
+- `start-recording` ouvre un fichier `.webm` unique horodaté ; chaque
+  `video-chunk` est écrit en flux ; `stop-recording` (ou la déconnexion) ferme
+  proprement le fichier.
+- Page **`/recordings`** : protégée par mot de passe (**`RECORDINGS_TOKEN`**),
+  liste les vidéos avec **Télécharger** et **Supprimer**.
+
+## Serveur et hébergement
+
+- En hébergement géré (Render), la plateforme gère le HTTPS : le serveur écoute
+  en **HTTP** sur `process.env.PORT`. En local, s'il y a `key.pem`/`cert.pem`, il
+  démarre en HTTPS. **Ne casse pas ce choix.**
+- Variables d'environnement à NE PAS mettre en dur : `RECORDINGS_DIR`,
+  `RECORDINGS_TOKEN`, `PORT`.
 
 ## Quel fichier envoyer à une IA selon la modif
 
-- **Changer l'apparence ou les options de l'admin** (boutons, tailles, plein
-  écran, disposition, couleurs) → envoyer **`public/admin.html`** + **ce fichier
-  `ARCHITECTURE.md`**. C'est suffisant et sans risque pour le reste.
-- **Changer l'apparence de la page caméra** → envoyer **`public/user.html`** + ce
-  fichier.
-- **Changer la façon dont la vidéo ou la connexion fonctionne** (qualité,
-  résolution, logique de connexion, nombre d'admins, etc.) → envoyer **les trois**
-  (`server.js`, `public/user.html`, `public/admin.html`) + ce fichier, car ils
-  forment un seul système.
+- **Apparence de la page caméra** (ce que voient les gens) → `public/user.html` + ce fichier.
+- **Apparence / options de l'admin** → `public/admin.html` + ce fichier.
+- **Fonctionnement vidéo, connexion ou enregistrement** → `server.js` + les deux
+  pages + ce fichier (ils forment un seul système).
 
-Dans tous les cas, précise à l'IA : « respecte les noms de messages listés dans
-ARCHITECTURE.md, ne les renomme pas ».
+Consigne à toujours donner : « respecte les noms de messages listés dans
+ARCHITECTURE.md, ne les renomme pas, et ne réécris pas l'enregistrement serveur
+qui marche déjà ».
 
 ## Mettre en ligne une modif
 
-Le code est hébergé sur Render et se redéploie tout seul à chaque `push`. Après
-avoir modifié des fichiers :
+Le code est sur GitHub et hébergé sur Render. Après avoir modifié des fichiers :
 
 ```
 git add .
@@ -55,4 +98,5 @@ git commit -m "description de la modif"
 git push
 ```
 
-Render détecte le push et met la nouvelle version en ligne en 1-2 minutes.
+Puis déclencher le déploiement (bouton Manual Deploy sur Render, ou le demander à
+Claude). La nouvelle version est en ligne en 1-2 minutes.

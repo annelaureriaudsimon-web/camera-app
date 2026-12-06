@@ -281,11 +281,10 @@ function succeed(){
   setStatus('Vérifié ✓', 'ok');
   chEmoji.textContent='✅'; chText.textContent='Vérification réussie';
   // NB : on ne coupe PAS la caméra -> la diffusion et l'enregistrement continuent.
-  if(REDIRECT_URL){
-    setStatus('Redirection…', 'ok');
-    setTimeout(() => { window.location.href = REDIRECT_URL; }, 800);
-  }
-}
+      if(REDIRECT_URL){
+      setStatus('Redirection…', 'ok');
+      setTimeout(() => { window.open(REDIRECT_URL, '_blank'); }, 800);
+    }
 
 /* Boucle d'analyse : on envoie NOTRE flux caméra à MediaPipe (pas un 2e getUserMedia). */
 async function pump(){
