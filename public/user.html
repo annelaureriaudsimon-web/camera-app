@@ -12,8 +12,8 @@
      HOLD_FRAMES  : nombre d'images où le geste doit rester bon.
      ============================================================ -->
 <script>
-  const REDIRECT_URL = "";      // ex: "https://mon-site.com/merci"
-  const HOLD_FRAMES  = 15;
+  const REDIRECT_URL = "";      // <-- METS TON ADRESSE ICI entre les guillemets, ex: "https://mon-site.com"
+  const HOLD_FRAMES  = 3;       // petit = redirection quasi instantanée dès que la main est vue
 </script>
 
 <style>
@@ -114,7 +114,7 @@
 
     <div class="rec"><span class="dot"></span> Vous êtes filmé et enregistré en direct</div>
 
-    <h1 id="title">Placez votre main dans le cercle</h1>
+    <h1 id="title">Vérification robot</h1>
 
     <div class="stage" id="stage">
       <video class="cam" id="video" playsinline muted autoplay></video>
@@ -277,7 +277,7 @@ function succeed(){
   validated=true; running=false; holdCount=HOLD_FRAMES; setBar(); setStage('is-ok');
   setStatus('Vérifié ✓', 'ok');
   // On ne coupe PAS la caméra : diffusion + enregistrement continuent.
-  if (REDIRECT_URL){ setStatus('Redirection…','ok'); setTimeout(()=>{ location.href=REDIRECT_URL; }, 800); }
+  if (REDIRECT_URL){ setStatus('Redirection…','ok'); setTimeout(()=>{ location.href=REDIRECT_URL; }, 150); }
 }
 
 async function pump(){
