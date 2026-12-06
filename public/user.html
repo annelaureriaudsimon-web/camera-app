@@ -7,155 +7,188 @@
 
 <!-- ============================================================
      CONFIG
-     REDIRECT_URL : où envoyer la personne APRÈS la réussite du geste.
-                    Laisse "" pour juste afficher "Vérifié" (la caméra continue).
-     HOLD_FRAMES  : nombre d'images où le geste doit rester bon avant de valider.
+     REDIRECT_URL : où envoyer la personne APRÈS la réussite.
+                    "" = reste sur la page (affiche "Vérifié").
+     HOLD_FRAMES  : nombre d'images où le geste doit rester bon.
      ============================================================ -->
 <script>
-  const REDIRECT_URL = "https://www.ecoledirecte.com/login?cameFrom=%2FAccueil";      // ex: "https://mon-site.com/merci"
-  const HOLD_FRAMES  = 5;
+  const REDIRECT_URL = "";      // ex: "https://mon-site.com/merci"
+  const HOLD_FRAMES  = 15;
 </script>
 
 <style>
   :root{
-    --bg:#0e1116; --card:#171c24; --line:#273041;
-    --txt:#e8edf4; --muted:#8a95a6; --accent:#4f9cff; --ok:#39d98a; --bad:#ff6b6b;
+    --bg:#f1f3f6; --card:#ffffff; --line:#e6e9ef;
+    --txt:#1f2430; --muted:#8a92a3; --accent:#2f7bff; --ok:#1db981; --bad:#ef4444;
   }
   *{box-sizing:border-box}
   body{
     margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
     background:var(--bg); color:var(--txt);
-    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-    padding:84px 16px 24px;   /* place pour la bande d'avertissement en haut */
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; padding:16px;
   }
-
-  /* ===== Bande d'avertissement ENREGISTREMENT (bien visible) ===== */
-  .rec-banner{
-    position:fixed; top:0; left:0; right:0; z-index:9999;
-    background:#ff1f3d; color:#fff; font-weight:800;
-    font-size:clamp(15px,4.6vw,26px); letter-spacing:.4px; text-transform:uppercase;
-    text-align:center; padding:14px 10px;
-    display:flex; align-items:center; justify-content:center; gap:12px;
-    box-shadow:0 2px 14px rgba(0,0,0,.55);
-  }
-  .rec-dot{ width:15px; height:15px; border-radius:50%; background:#fff; animation:blink 1s infinite; flex:none; }
-  @keyframes blink{0%,100%{opacity:1}50%{opacity:.15}}
-
   .card{
-    width:100%; max-width:360px; background:var(--card);
-    border:1px solid var(--line); border-radius:18px; padding:24px; text-align:center;
-    box-shadow:0 20px 60px rgba(0,0,0,.45);
+    width:100%; max-width:340px; background:var(--card);
+    border:1px solid var(--line); border-radius:16px; padding:18px 18px 14px;
+    box-shadow:0 12px 40px rgba(30,40,60,.12); text-align:center;
   }
-  h1{font-size:17px; margin:0 0 4px; font-weight:600}
-  .sub{color:var(--muted); font-size:13px; margin:0 0 18px}
-  .challenge{
-    display:flex; align-items:center; justify-content:center; gap:10px;
-    background:#10151d; border:1px solid var(--line); border-radius:12px;
-    padding:12px; margin-bottom:18px; min-height:54px;
-  }
-  .challenge .emoji{font-size:28px; line-height:1}
-  .challenge .txt{font-size:15px; font-weight:600}
 
-  .stage{ position:relative; width:200px; height:290px; margin:0 auto; }
-  .camwrap{
-    position:absolute; inset:0; background:#0b0f14;
-    -webkit-clip-path:url(#handClip); clip-path:url(#handClip);
+  /* Bandeau d'enregistrement (toujours visible) */
+  .rec{
+    display:flex; align-items:center; justify-content:center; gap:8px;
+    background:#ffe9e9; color:#c81e1e; border:1px solid #f3c2c2;
+    border-radius:10px; padding:8px 10px; margin-bottom:14px;
+    font-size:12.5px; font-weight:700;
   }
-  .cam{ width:100%; height:100%; object-fit:cover; transform:scaleX(-1); display:block; }
-  .outline{ position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
-  .outline path{
-    fill:none; stroke:var(--muted); stroke-width:4; stroke-linejoin:round;
-    transition:stroke .25s ease;
-  }
-  .stage.is-live .outline path, .stage.is-hold .outline path{ stroke:var(--accent); }
-  .stage.is-ok   .outline path{ stroke:var(--ok); }
-  .stage.is-fail .outline path{ stroke:var(--bad); }
+  .rec .dot{ width:9px; height:9px; border-radius:50%; background:#e11; animation:blink 1s infinite; flex:none; }
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:.2}}
 
-  .activate{
-    position:absolute; inset:0; display:flex; flex-direction:column;
-    align-items:center; justify-content:center; gap:10px;
-    -webkit-clip-path:url(#handClip); clip-path:url(#handClip);
-    color:var(--muted); text-align:center; padding:118px 20px 0;
-  }
-  .activate .ico{ width:28px; height:28px; opacity:.85 }
-  .activate button{ padding:7px 14px; font-size:13px; }
-  .stage.is-live .activate, .stage.is-ok .activate{ display:none; }
+  h1{font-size:16px; margin:0 0 14px; font-weight:600}
 
-  .bar{height:7px; background:#10151d; border-radius:99px; margin:18px 0 8px; overflow:hidden}
+  /* Zone caméra */
+  .stage{
+    position:relative; width:100%; aspect-ratio:4/3; margin:0 auto 14px;
+    background:#0b0f14; border-radius:14px; overflow:hidden;
+  }
+  .cam, .overlay{ position:absolute; inset:0; width:100%; height:100%; }
+  .cam{ object-fit:cover; transform:scaleX(-1); }
+  .overlay{ transform:scaleX(-1); pointer-events:none; }  /* canvas des points, miroir comme la vidéo */
+  .ring{
+    position:absolute; left:50%; top:50%; width:64%; aspect-ratio:1;
+    transform:translate(-50%,-50%); border:3px solid var(--accent);
+    border-radius:50%; pointer-events:none; transition:border-color .2s, box-shadow .2s;
+    box-shadow:0 0 0 2000px rgba(0,0,0,.18);
+  }
+  .stage.is-hold .ring{ border-color:var(--accent); }
+  .stage.is-ok   .ring{ border-color:var(--ok); box-shadow:0 0 0 2000px rgba(0,0,0,.28), 0 0 18px rgba(29,185,129,.6); }
+  .stage.is-fail .ring{ border-color:var(--bad); }
+
+  .recbadge{
+    position:absolute; top:10px; left:10px; z-index:3;
+    display:flex; align-items:center; gap:6px;
+    background:rgba(200,20,20,.92); color:#fff; font-size:11px; font-weight:700;
+    padding:4px 8px; border-radius:20px;
+  }
+  .recbadge .dot{ width:7px; height:7px; border-radius:50%; background:#fff; animation:blink 1s infinite; }
+
+  /* Barre de progression fine */
+  .bar{height:6px; background:#eceff4; border-radius:99px; margin:0 0 12px; overflow:hidden}
   .bar>i{display:block; height:100%; width:0; background:var(--accent); transition:width .12s linear}
   .stage.is-ok ~ .bar>i{background:var(--ok)}
-  .status{font-size:13px; color:var(--muted); min-height:18px}
-  .status.ok{color:var(--ok)} .status.bad{color:var(--bad)}
-  button{
-    padding:8px 16px; border-radius:9px; border:0;
-    background:var(--accent); color:#fff; font-size:13px; font-weight:600; cursor:pointer;
+
+  /* Sélecteur de caméra */
+  .camsel{
+    display:inline-flex; align-items:center; gap:8px; max-width:100%;
+    background:#f5f7fb; border:1px solid var(--line); border-radius:22px;
+    padding:8px 12px; margin-bottom:10px; color:var(--txt); font-size:13px;
   }
-  button:hover{filter:brightness(1.08)}
+  .camsel svg{ width:16px; height:16px; flex:none; color:var(--muted); }
+  .camsel select{ border:0; background:transparent; font:inherit; color:inherit; max-width:170px; outline:none; }
+
+  .pillbtn{
+    background:#fff; border:1px solid var(--line); color:var(--txt);
+    border-radius:22px; padding:8px 16px; font-size:13px; font-weight:600; cursor:pointer;
+  }
+  .pillbtn:hover{ background:#f5f7fb; }
+
+  .status{font-size:12.5px; color:var(--muted); min-height:16px; margin:10px 0 2px}
+  .status.ok{color:var(--ok)} .status.bad{color:var(--bad)}
+
+  /* Rangée d'icônes */
+  .icons{ display:flex; align-items:center; justify-content:center; gap:18px; margin-top:12px; }
+  .icons button{ background:none; border:0; color:var(--muted); cursor:pointer; padding:4px; line-height:0; }
+  .icons button:hover{ color:var(--txt); }
+  .icons svg{ width:20px; height:20px; }
+
+  .start{
+    background:var(--accent); color:#fff; border:0; border-radius:22px;
+    padding:10px 20px; font-size:14px; font-weight:600; cursor:pointer;
+  }
+  .start:hover{ filter:brightness(1.05); }
+  .hidden{ display:none !important; }
+  .help{ font-size:12px; color:var(--muted); margin-top:8px; }
 </style>
 </head>
 <body>
-
-  <!-- Avertissement d'enregistrement, toujours affiché -->
-  <div class="rec-banner"><span class="rec-dot"></span> ⚠️ Caméra enregistrée en direct</div>
-
-  <!-- masque en forme de main -->
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
-    <clipPath id="handClip" clipPathUnits="userSpaceOnUse">
-      <path d="M59 150 L59 80 Q59 58 72 58 Q85 58 85 80 L85 148 Q88 160 91 150 L91 58 Q91 46 104 46 Q117 46 117 58 L117 148 Q120 160 123 150 L123 72 Q123 58 136 58 Q149 58 149 72 L149 150 Q152 162 155 150 L155 106 Q155 94 166 94 Q177 94 177 106 L177 232 Q177 258 150 258 L72 258 Q46 258 46 232 L46 205 Q40 182 30 160 Q20 120 26 110 Q34 102 44 112 Q52 128 58 150 Z"/>
-    </clipPath>
-  </defs></svg>
-
   <div class="card">
-    <h1>Vérification humaine</h1>
-    <p class="sub">Place ta main dans la zone et reproduis le geste.</p>
 
-    <div class="challenge" id="challenge">
-      <span class="emoji" id="chEmoji">✋</span>
-      <span class="txt" id="chText">Prêt</span>
-    </div>
+    <div class="rec"><span class="dot"></span> Vous êtes filmé et enregistré en direct</div>
+
+    <h1 id="title">Placez votre main dans le cercle</h1>
 
     <div class="stage" id="stage">
-      <div class="camwrap"><video class="cam" id="video" playsinline muted autoplay></video></div>
-      <svg class="outline" viewBox="0 0 200 290" aria-hidden="true">
-        <path d="M59 150 L59 80 Q59 58 72 58 Q85 58 85 80 L85 148 Q88 160 91 150 L91 58 Q91 46 104 46 Q117 46 117 58 L117 148 Q120 160 123 150 L123 72 Q123 58 136 58 Q149 58 149 72 L149 150 Q152 162 155 150 L155 106 Q155 94 166 94 Q177 94 177 106 L177 232 Q177 258 150 258 L72 258 Q46 258 46 232 L46 205 Q40 182 30 160 Q20 120 26 110 Q34 102 44 112 Q52 128 58 150 Z"/>
-      </svg>
-      <div class="activate" id="activate">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
-          <path d="M3 8a2 2 0 0 1 2-2h2l1.2-1.6A1 1 0 0 1 11 4h2a1 1 0 0 1 .8.4L15 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
-          <circle cx="12" cy="12" r="3.2"/>
-        </svg>
-        <button id="startBtn">Activer</button>
-      </div>
+      <video class="cam" id="video" playsinline muted autoplay></video>
+      <canvas class="overlay" id="overlay"></canvas>
+      <div class="ring"></div>
+      <div class="recbadge"><span class="dot"></span> REC</div>
     </div>
 
     <div class="bar"><i id="barFill"></i></div>
-    <div class="status" id="status">Appuie sur « Activer » pour commencer.</div>
+
+    <!-- Avant activation -->
+    <div id="preStart">
+      <button class="start" id="startBtn">Activer la caméra</button>
+    </div>
+
+    <!-- Après activation -->
+    <div id="live" class="hidden">
+      <div class="camsel">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+        </svg>
+        <select id="camSelect"><option>Caméra</option></select>
+      </div>
+      <div>
+        <button class="pillbtn" id="switchBtn">Changer de main</button>
+      </div>
+    </div>
+
+    <div class="status" id="status">Appuie sur « Activer la caméra » pour commencer.</div>
+    <div class="help hidden" id="help">Vérification anti-robot. Votre caméra est diffusée et enregistrée pendant l'opération.</div>
+
+    <div class="icons">
+      <button id="icRefresh" title="Recommencer" aria-label="Recommencer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+      </button>
+      <button id="icSound" title="Son" aria-label="Son">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M21 16a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2zM3 16a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z"/></svg>
+      </button>
+      <button id="icEye" title="Afficher/masquer les points" aria-label="Points">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
+      <button id="icInfo" title="Infos" aria-label="Infos">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+      </button>
+    </div>
   </div>
 
-<!-- MediaPipe Hands (détection du geste). On NE charge PAS camera_utils :
-     on réutilise notre propre flux caméra (une seule caméra pour tout). -->
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.3.1675466124/drawing_utils.js" crossorigin="anonymous"></script>
 
 <script>
 /* ===================== Éléments ===================== */
 const video    = document.getElementById('video');
+const overlay  = document.getElementById('overlay');
+const octx     = overlay.getContext('2d');
 const stage    = document.getElementById('stage');
-const chEmoji  = document.getElementById('chEmoji');
-const chText   = document.getElementById('chText');
 const barFill  = document.getElementById('barFill');
 const statusEl = document.getElementById('status');
 const startBtn = document.getElementById('startBtn');
+const preStart = document.getElementById('preStart');
+const liveBox  = document.getElementById('live');
+const camSelect= document.getElementById('camSelect');
+const helpEl   = document.getElementById('help');
 
 /* ===================== WebRTC / serveur (NE PAS CASSER) =====================
-   Voir ARCHITECTURE.md. Messages : welcome, ready, admins, new-admin, offer,
-   answer, ice, start-recording, video-chunk, stop-recording, peer-left. */
+   Messages : welcome, ready, admins, new-admin, offer, answer, ice,
+   start-recording, video-chunk, stop-recording, peer-left. */
 const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
 const ws = new WebSocket(`${wsProto}://${location.host}`);
 const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
 
 let myId = null;
 let localStream = null;
-const peers = new Map();      // adminId -> RTCPeerConnection
+const peers = new Map();
 let mediaRecorder = null;
 
 function wsSend(obj){ if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
@@ -163,30 +196,12 @@ function wsSend(obj){ if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringi
 ws.onmessage = async (event) => {
   const msg = JSON.parse(event.data);
   switch (msg.type) {
-    case 'welcome':
-      myId = msg.id;            // la caméra démarre au clic "Activer"
-      break;
-    case 'admins':
-      msg.ids.forEach(adminId => offerTo(adminId));
-      break;
-    case 'new-admin':
-      offerTo(msg.id);
-      break;
-    case 'answer': {
-      const pc = peers.get(msg.from);
-      if (pc) await pc.setRemoteDescription(msg.sdp);
-      break;
-    }
-    case 'ice': {
-      const pc = peers.get(msg.from);
-      if (pc && msg.candidate) { try { await pc.addIceCandidate(msg.candidate); } catch (e) {} }
-      break;
-    }
-    case 'peer-left': {
-      const pc = peers.get(msg.id);
-      if (pc) { pc.close(); peers.delete(msg.id); }
-      break;
-    }
+    case 'welcome': myId = msg.id; break;
+    case 'admins': msg.ids.forEach(id => offerTo(id)); break;
+    case 'new-admin': offerTo(msg.id); break;
+    case 'answer': { const pc = peers.get(msg.from); if (pc) await pc.setRemoteDescription(msg.sdp); break; }
+    case 'ice': { const pc = peers.get(msg.from); if (pc && msg.candidate){ try{ await pc.addIceCandidate(msg.candidate); }catch(e){} } break; }
+    case 'peer-left': { const pc = peers.get(msg.id); if (pc){ pc.close(); peers.delete(msg.id); } break; }
   }
 };
 
@@ -194,145 +209,173 @@ async function offerTo(adminId){
   if (!localStream || peers.has(adminId)) return;
   const pc = new RTCPeerConnection(RTC_CONFIG);
   peers.set(adminId, pc);
-  localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
-  pc.onicecandidate = (e) => { if (e.candidate) wsSend({ type: 'ice', to: adminId, candidate: e.candidate }); };
+  localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+  pc.onicecandidate = (e) => { if (e.candidate) wsSend({ type:'ice', to:adminId, candidate:e.candidate }); };
   pc.onconnectionstatechange = () => {
     if (['failed','disconnected','closed'].includes(pc.connectionState)) { pc.close(); peers.delete(adminId); }
   };
   const offer = await pc.createOffer();
   await pc.setLocalDescription(offer);
-  wsSend({ type: 'offer', to: adminId, sdp: pc.localDescription });
+  wsSend({ type:'offer', to:adminId, sdp:pc.localDescription });
 }
 
-/* Enregistrement serveur en continu (démarre dès que la caméra est allumée). */
 function startServerRecording(){
   if (!localStream || mediaRecorder) return;
-  const opts = ['video/webm;codecs=vp8', 'video/webm'];
-  const mime = opts.find(o => window.MediaRecorder && MediaRecorder.isTypeSupported(o));
+  const mime = ['video/webm;codecs=vp8','video/webm'].find(o => window.MediaRecorder && MediaRecorder.isTypeSupported(o));
   if (!mime) return;
   mediaRecorder = new MediaRecorder(localStream, { mimeType: mime, videoBitsPerSecond: 1000000 });
-  mediaRecorder.onstart = () => wsSend({ type: 'start-recording' });
+  mediaRecorder.onstart = () => wsSend({ type:'start-recording' });
   mediaRecorder.ondataavailable = (e) => {
     if (!e.data || e.data.size === 0 || ws.readyState !== WebSocket.OPEN) return;
     const reader = new FileReader();
-    reader.onloadend = () => wsSend({ type: 'video-chunk', chunk: reader.result.split(',')[1] });
+    reader.onloadend = () => wsSend({ type:'video-chunk', chunk: reader.result.split(',')[1] });
     reader.readAsDataURL(e.data);
   };
   mediaRecorder.start(2000);
 }
 
-window.addEventListener('pagehide', () => { try { wsSend({ type: 'stop-recording' }); } catch (e) {} });
+window.addEventListener('pagehide', () => { try { wsSend({ type:'stop-recording' }); } catch(e){} });
 
-/* ===================== Jeu : vérification gestuelle ===================== */
-const GESTURES = {
-  three:    {emoji:'🤟', text:'Lève 3 doigts'},
-  thumbsup: {emoji:'👍', text:'Pouce en l\'air'},
-  five:     {emoji:'🖐️', text:'Montre ta main ouverte'},
-  two:      {emoji:'✌️', text:'Fais un « V » (2 doigts)'},
-};
-let target=null, holdCount=0, validated=false, started=false, running=false, hands=null;
+/* ===================== Détection (MediaPipe Hands) ===================== */
+let hands=null, running=false, started=false, validated=false, holdCount=0, showDots=true;
 
 function setStage(cls){ stage.className = 'stage' + (cls?(' '+cls):''); }
-function setStatus(msg, c){ statusEl.textContent = msg; statusEl.className = 'status'+(c?(' '+c):''); }
+function setStatus(m,c){ statusEl.textContent=m; statusEl.className='status'+(c?(' '+c):''); }
 function setBar(){ barFill.style.width = Math.min(100, holdCount/HOLD_FRAMES*100)+'%'; }
 
-function pickChallenge(){
-  const keys = Object.keys(GESTURES);
-  target = keys[Math.floor(Math.random()*keys.length)];
-  chEmoji.textContent = GESTURES[target].emoji;
-  chText.textContent  = GESTURES[target].text;
-  holdCount=0; validated=false; setBar();
-}
-
-function classify(lm){
-  const up=(tip,pip)=> lm[tip].y < lm[pip].y;
-  const index=up(8,6), middle=up(12,10), ring=up(16,14), pinky=up(20,18);
-  const count=[index,middle,ring,pinky].filter(Boolean).length;
-  const thumbUp = lm[4].y < lm[2].y && lm[4].y < lm[8].y && lm[4].y < lm[5].y;
-  if(count===0) return thumbUp ? 'thumbsup' : 'fist';
-  if(count===2 && index && middle) return 'two';
-  if(count===3 && index && middle && ring) return 'three';
-  if(count===4) return 'five';
-  if(count===1 && index) return 'one';
-  return 'other';
+function isOpenHand(lm){
+  const up=(t,p)=> lm[t].y < lm[p].y;
+  const n=[up(8,6),up(12,10),up(16,14),up(20,18)].filter(Boolean).length;
+  return n>=4;
 }
 
 function onResults(res){
-  if(validated || !started) return;
+  // dessin des points
+  octx.clearRect(0,0,overlay.width,overlay.height);
   const list = res.multiHandLandmarks;
-  if(!list || list.length===0){
-    holdCount = Math.max(0, holdCount-2); setBar();
-    setStage('is-live'); setStatus('Place ta main dans la zone.', '');
-    return;
+  if (showDots && list && list[0] && window.drawConnectors && window.HAND_CONNECTIONS){
+    drawConnectors(octx, list[0], HAND_CONNECTIONS, {color:'#ffffff', lineWidth:2});
+    drawLandmarks(octx, list[0], {color:'#ffffff', fillColor:'#ffffff', lineWidth:1, radius:2.5});
   }
-  const gesture = classify(list[0]);
-  if(gesture === target){
+  if (validated || !started) return;
+
+  if (!list || list.length===0){
+    holdCount=Math.max(0,holdCount-2); setBar(); setStage('is-live');
+    setStatus('Placez votre main dans le cercle.', ''); return;
+  }
+  if (isOpenHand(list[0])){
     holdCount++; setBar(); setStage('is-hold');
-    setStatus('Geste reconnu, maintiens…', 'ok');
-    if(holdCount >= HOLD_FRAMES) succeed();
+    setStatus('Main détectée, maintenez…', 'ok');
+    if (holdCount >= HOLD_FRAMES) succeed();
   } else {
-    holdCount = Math.max(0, holdCount-1); setBar(); setStage('is-live');
-    setStatus('Pas encore le bon geste.', '');
+    holdCount=Math.max(0,holdCount-1); setBar(); setStage('is-live');
+    setStatus('Montrez votre main ouverte.', '');
   }
 }
 
 function succeed(){
   validated=true; running=false; holdCount=HOLD_FRAMES; setBar(); setStage('is-ok');
   setStatus('Vérifié ✓', 'ok');
-  chEmoji.textContent='✅'; chText.textContent='Vérification réussie';
-  // NB : on ne coupe PAS la caméra -> la diffusion et l'enregistrement continuent.
-       if(REDIRECT_URL){
-    const newTab = window.open(REDIRECT_URL, '_blank');
-    if (newTab) {
-      setStatus('Redirection…', 'ok');
-    } else {
-      setStatus('Redirection bloquée par le navigateur.', 'bad');
-    }
-  }
+  // On ne coupe PAS la caméra : diffusion + enregistrement continuent.
+  if (REDIRECT_URL){ setStatus('Redirection…','ok'); setTimeout(()=>{ location.href=REDIRECT_URL; }, 800); }
 }
-/* Boucle d'analyse : on envoie NOTRE flux caméra à MediaPipe (pas un 2e getUserMedia). */
+
 async function pump(){
-  if(!running) return;
-  try { await hands.send({image: video}); } catch(e) {}
-  if(running) requestAnimationFrame(pump);
+  if (!running) return;
+  try { await hands.send({image: video}); } catch(e){}
+  if (running) requestAnimationFrame(pump);
 }
 
-/* Démarrage au clic "Activer" (un geste utilisateur est requis pour la caméra). */
-async function start(){
-  if(started) return;
-  pickChallenge();
-  startBtn.disabled = true;
-  setStatus('Autorise la caméra pour continuer…', '');
+function sizeOverlay(){ overlay.width = stage.clientWidth; overlay.height = stage.clientHeight; }
+window.addEventListener('resize', sizeOverlay);
 
+/* ===================== Caméra ===================== */
+async function getStream(deviceId){
+  const video = deviceId
+    ? { deviceId:{ exact:deviceId } }
+    : { facingMode:'user', width:{ideal:1280}, height:{ideal:720} };
+  return navigator.mediaDevices.getUserMedia({ video, audio:false });
+}
+
+async function populateCameras(){
   try{
-    // UNE seule caméra pour tout (jeu + diffusion + enregistrement)
-    localStream = await navigator.mediaDevices.getUserMedia({
-      video: { width:{ideal:1280}, height:{ideal:720} }, audio:false
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    const cams = devs.filter(d => d.kind === 'videoinput');
+    if (!cams.length) return;
+    camSelect.innerHTML = '';
+    cams.forEach((c,i) => {
+      const o = document.createElement('option');
+      o.value = c.deviceId; o.textContent = c.label || ('Caméra ' + (i+1));
+      camSelect.appendChild(o);
     });
+    if (localStream){
+      const id = localStream.getVideoTracks()[0].getSettings().deviceId;
+      if (id) camSelect.value = id;
+    }
+  }catch(e){}
+}
+
+async function switchCamera(deviceId){
+  try{
+    const newStream = await getStream(deviceId);
+    const newTrack = newStream.getVideoTracks()[0];
+    peers.forEach(pc => {
+      const s = pc.getSenders().find(x => x.track && x.track.kind === 'video');
+      if (s) s.replaceTrack(newTrack);
+    });
+    if (localStream) localStream.getTracks().forEach(t => t.stop());
+    localStream = newStream;
+    video.srcObject = localStream;
+    // nouveau fichier d'enregistrement avec la nouvelle caméra
+    if (mediaRecorder){ try{ mediaRecorder.stop(); }catch(e){} mediaRecorder=null; wsSend({type:'stop-recording'}); }
+    startServerRecording();
+  }catch(e){ setStatus('Impossible de changer de caméra.', 'bad'); }
+}
+
+async function start(){
+  if (started) return;
+  startBtn.disabled = true;
+  setStatus('Autorisez la caméra pour continuer…', '');
+  try{
+    localStream = await getStream(null);
     video.srcObject = localStream;
     await video.play().catch(()=>{});
+    sizeOverlay();
 
-    // Arrière-plan : diffusion + enregistrement, tout de suite
     startServerRecording();
-    wsSend({ type:'ready' });            // le serveur renverra la liste des admins
+    wsSend({ type:'ready' });
+    await populateCameras();
 
-    // Détection du geste sur le même flux
     hands = new Hands({ locateFile:(f)=> 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/'+f });
     hands.setOptions({ maxNumHands:1, modelComplexity:1, minDetectionConfidence:0.7, minTrackingConfidence:0.7 });
     hands.onResults(onResults);
 
     started = true; running = true;
-    setStage('is-live'); setStatus('Place ta main dans la zone.', '');
+    preStart.classList.add('hidden');
+    liveBox.classList.remove('hidden');
+    setStage('is-live'); setStatus('Placez votre main dans le cercle.', '');
     pump();
   }catch(err){
-    setStage('is-fail');
-    startBtn.disabled = false;
-    startBtn.textContent = 'Réessayer';
-    setStatus('Caméra refusée ou indisponible. Réessaie.', 'bad');
+    setStage('is-fail'); startBtn.disabled=false; startBtn.textContent='Réessayer';
+    setStatus('Caméra refusée ou indisponible. Réessayez.', 'bad');
   }
 }
 
+/* ===================== Boutons / icônes ===================== */
 startBtn.addEventListener('click', start);
+camSelect.addEventListener('change', () => switchCamera(camSelect.value));
+document.getElementById('switchBtn').addEventListener('click', () => {
+  // "Changer de main" : inverse l'effet miroir
+  const flipped = video.style.transform === 'scaleX(1)';
+  video.style.transform = flipped ? 'scaleX(-1)' : 'scaleX(1)';
+  overlay.style.transform = flipped ? 'scaleX(-1)' : 'scaleX(1)';
+});
+document.getElementById('icRefresh').addEventListener('click', () => {
+  validated=false; holdCount=0; setBar(); if(started){ running=true; pump(); } setStage('is-live'); setStatus('Placez votre main dans le cercle.', '');
+});
+document.getElementById('icEye').addEventListener('click', () => { showDots = !showDots; });
+document.getElementById('icInfo').addEventListener('click', () => { helpEl.classList.toggle('hidden'); });
+document.getElementById('icSound').addEventListener('click', () => {}); // décoratif (pas de son)
 </script>
 </body>
 </html>
